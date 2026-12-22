@@ -1050,7 +1050,8 @@
 
         async function loadAuthorsForAdmin() {
             try {
-                const response = await fetch('/api/authors', { credentials: 'same-origin' });
+                // Unique URL bypasses the CDN-cached public author list so admins see new authors immediately.
+                const response = await fetch('/api/authors?fresh=' + Date.now(), { credentials: 'same-origin' });
                 if (!response.ok) return;
                 const authors = await response.json();
 

@@ -2589,6 +2589,12 @@ app.use(session(sessionConfig));
 // Gzip compress all responses
 app.use(compression());
 
+// Let Vercel's CDN serve repeat public reads without invoking this function.
+// Only call on successful public responses — never on errors, 503s or admin data.
+function setEdgeCache(res, sMaxAge, staleWhileRevalidate = 1800) {
+    res.setHeader('Cache-Control', `public, s-maxage=${sMaxAge}, stale-while-revalidate=${staleWhileRevalidate}`);
+}
+
 // Resolve the requesting domain's brand (name/logo/tagline/etc. — see brands.js) and
 // redirect the non-canonical apex/www variant (altHost) to whichever one each brand
 // declares as canonicalHost — this MUST match each domain's Vercel "Production"
@@ -2962,6 +2968,7 @@ app.get('/api/authors', async (req, res) => {
         }
 
         const authors = await Author.find({}).sort({ name: 1 }).lean();
+        if (!(req.session && req.session.isAuthenticated)) setEdgeCache(res, 300);
         res.json(authors.map(author => ({ ...author, id: author._id.toString() })));
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -2982,6 +2989,7 @@ app.get('/api/authors/:slug', async (req, res) => {
 
         const author = await Author.findOne({ slug: req.params.slug }).lean();
         if (!author) return res.status(404).json({ error: 'Author not found' });
+        setEdgeCache(res, 300);
         res.json({ ...author, id: author._id.toString() });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -3175,6 +3183,7 @@ app.get('/authors/:slug', async (req, res) => {
 
         html = applyBrand(html, req.brand);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        setEdgeCache(res, 3600, 86400);
         res.send(html);
     } catch (error) {
         console.error('Author profile route error:', error);
@@ -3218,6 +3227,8 @@ app.get('/api/news/by-slug/:slug', async (req, res) => {
             }
         }
         if (!article) return res.status(404).json({ error: 'Not found' });
+        // Same window as the SSR article page, so edits still land within ~1 min.
+        setEdgeCache(res, 60);
         res.json({ ...article, id: article._id.toString() });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -3242,6 +3253,7 @@ app.get('/api/news/by-id/:id', async (req, res) => {
         }
         const article = await News.findById(req.params.id).lean();
         if (!article) return res.status(404).json({ error: 'Not found' });
+        setEdgeCache(res, 60);
         res.json({ ...article, id: article._id.toString() });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -3294,6 +3306,7 @@ app.get('/api/news/related/:id', async (req, res) => {
             related = [...related, ...fallback.map(a => ({ ...a, id: a._id.toString() }))];
         }
 
+        setEdgeCache(res, 600);
         res.json(related);
     } catch (error) {
         res.json([]);
@@ -3567,7 +3580,7 @@ ${newsXml}
 
         xml = applyBrand(xml, req.brand);
         res.set('Content-Type', 'application/xml');
-        res.set('Cache-Control', 'public, max-age=3600');
+        res.set('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
         res.send(xml);
     } catch (err) {
         res.status(500).send('Sitemap error');
@@ -3633,7 +3646,7 @@ ${urlsXml}
 
         xml = applyBrand(xml, req.brand);
         res.set('Content-Type', 'application/xml');
-        res.set('Cache-Control', 'public, max-age=3600');
+        res.set('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
         res.send(xml);
     } catch (err) {
         res.status(500).send('Sitemap error');
@@ -3679,7 +3692,7 @@ ${archiveSitemaps}
 </sitemapindex>`;
     xml = applyBrand(xml, req.brand);
     res.set('Content-Type', 'application/xml');
-    res.set('Cache-Control', 'public, max-age=3600');
+    res.set('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
     res.send(xml);
     } catch (err) {
         res.status(500).send('Sitemap index error');
@@ -3711,7 +3724,7 @@ ${urls}
 
         xml = applyBrand(xml, req.brand);
         res.set('Content-Type', 'application/xml');
-        res.set('Cache-Control', 'public, max-age=3600');
+        res.set('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
         res.send(xml);
     } catch (err) {
         res.status(500).send('Sitemap error');
@@ -4664,6 +4677,7 @@ app.get('/api/aaj-ka-itihas', async (req, res) => {
             seen.add(day);
             return true;
         }).slice(0, 60);
+        setEdgeCache(res, 600);
         res.json(articles.map(a => ({ ...a, id: a._id.toString() })));
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -4678,6 +4692,7 @@ app.get('/api/weekly-roundup', async (req, res) => {
             { isOriginal: true, heading: { $regex: /^साप्ताहिक समीक्षा:/i } },
             { heading: 1, content: 1, date: 1, formattedDate: 1, slug: 1 }
         ).sort({ date: -1 }).limit(20).lean();
+        setEdgeCache(res, 600);
         res.json(articles.map(a => ({ ...a, id: a._id.toString() })));
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -5258,6 +5273,7 @@ app.get('/api/news/daily-facts', async (req, res) => {
             seen.add(day);
             return true;
         }).slice(0, 6);
+        setEdgeCache(res, 600);
         res.json(facts.map(f => ({ ...f, id: f._id.toString() })));
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -5276,6 +5292,7 @@ app.get('/api/news/shorts', async (req, res) => {
             { heading: 1, category: 1, photos: 1, slug: 1, date: 1, author: 1, rssLink: 1, shortNews: 1 }
         ).sort({ date: -1 }).limit(100).lean();
 
+        setEdgeCache(res, 300);
         res.json(shorts.map(s => ({ ...s, id: s._id.toString() })));
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -5462,10 +5479,12 @@ function dateRangeFromSlug(slug) {
 
 // Public page: ePaper reader
 app.get('/epaper', (req, res) => {
+    setEdgeCache(res, 3600, 86400);
     sendBranded(req, res, path.join(__dirname, 'public', 'epaper.html'), 'text/html; charset=utf-8');
 });
 
 app.get('/latest', (req, res) => {
+    setEdgeCache(res, 3600, 86400);
     sendBranded(req, res, path.join(__dirname, 'public', 'latest.html'), 'text/html; charset=utf-8');
 });
 
@@ -5474,6 +5493,7 @@ app.get('/epaper/:dateSlug', (req, res) => {
     if (!dateRangeFromSlug(req.params.dateSlug)) {
         return res.redirect('/epaper');
     }
+    setEdgeCache(res, 3600, 86400);
     sendBranded(req, res, path.join(__dirname, 'public', 'epaper.html'), 'text/html; charset=utf-8');
 });
 
@@ -5502,6 +5522,8 @@ app.get('/api/epaper', async (req, res) => {
             .sort({ publishDate: -1 })
             .limit(20)
             .lean();
+        // Signed PDF URLs are valid for 24h, well beyond this cache window.
+        setEdgeCache(res, 300);
         res.json(papers.map(p => ({
             ...p,
             id:      p._id.toString(),
@@ -5528,6 +5550,7 @@ app.get('/api/epaper/by-date/:dateSlug', async (req, res) => {
             .lean();
 
         if (!paper) return res.status(404).json({ error: 'ePaper not found' });
+        setEdgeCache(res, 300);
         res.json({ ...paper, id: paper._id.toString(), pdfUrl: signedPdfUrl(paper), dateSlug: toEPaperDateSlug(paper.publishDate) });
     } catch (err) {
         res.status(500).json({ error: err.message });
