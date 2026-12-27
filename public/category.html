@@ -378,7 +378,7 @@
     function renderCard(a) {
         const url = a.slug ? `/news/${a.slug}` : `/news-detail.html?id=${a.id}`;
         const img = a.photos && a.photos.length ? optimizeCloudinaryUrl(a.photos[0]) : null;
-        const previewText = stripEmbeddedMediaFromPreview(a.content || '');
+        const previewText = a.preview || stripEmbeddedMediaFromPreview(a.content || '');
         return `<a href="${url}" class="news-card">
             ${img
                 ? `<img src="${img}" alt="${a.heading}" loading="lazy">`
@@ -427,7 +427,7 @@
         const grid = document.getElementById('newsGrid');
         const ssrCount = parseInt(grid.getAttribute('data-ssr-count') || '0', 10);
         try {
-            const res = await fetch('/api/news?category=' + encodeURIComponent(catId));
+            const res = await fetch('/api/news?category=' + encodeURIComponent(catId) + '&summary=true');
             allArticles = await res.json();
             if (!allArticles.length) {
                 if (!ssrCount) {

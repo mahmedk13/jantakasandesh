@@ -768,6 +768,28 @@
 
                 // Resolve the article ID for view-count tracking
                 const resolvedId = news.id || news._id;
+                if (keepSsrArticle) {
+                    const firstPhoto = (news.photos && news.photos.length > 0) ? news.photos[0] : 'https://voiceofkranti.com/og-banner.svg';
+                    window.currentNews = {
+                        heading: news.heading,
+                        content: news.content,
+                        photos: news.photos || (news.photo ? [news.photo] : []),
+                        date: news.formattedDate,
+                        author: news.author,
+                        url: window.location.href
+                    };
+                    window.newsPhotos = news.photos || (news.photo ? [news.photo] : []);
+                    document.getElementById('page-title')?.setAttribute('content', 'वॉयस ऑफ क्रांति | ' + news.heading);
+                    document.getElementById('meta-description')?.setAttribute('content', (news.content || '').replace(/<[^>]+>/g, '').slice(0, 155).trim());
+                    document.getElementById('link-canonical')?.setAttribute('href', (news.slug ? 'https://voiceofkranti.com/news/' + news.slug : 'https://voiceofkranti.com/news-detail.html?id=' + (news.id || news._id)));
+                    document.getElementById('og-image')?.setAttribute('content', firstPhoto);
+                    document.getElementById('og-image-secure')?.setAttribute('content', firstPhoto);
+                    document.getElementById('twitter-image')?.setAttribute('content', firstPhoto);
+                    incrementViewCount(resolvedId);
+                    loadRelatedArticles(resolvedId);
+                    return;
+                }
+
                 // Bullet-point mode for structured types: Aaj Ka Itihas & Weekly Roundup
                 const bulletMode = !!(news.isAajKaItihas || /^\u0938\u093e\u092a\u094d\u0924\u093e\u0939\u093f\u0915 \u0938\u092e\u0940\u0915\u094d\u0937\u093e:/i.test(news.heading || ''));
 
@@ -828,28 +850,6 @@
                     ? `<a href="/authors/${encodeURIComponent(authorCardMatch.slug)}" class="news-detail-author-link" style="color:#1e293b;text-decoration:none;">${authorCardName}</a>`
                     : `<strong>${authorCardName}</strong>`;
 
-                if (keepSsrArticle) {
-                    const firstPhoto = (news.photos && news.photos.length > 0) ? news.photos[0] : 'https://voiceofkranti.com/og-banner.svg';
-                    window.currentNews = {
-                        heading: news.heading,
-                        content: news.content,
-                        photos: news.photos || (news.photo ? [news.photo] : []),
-                        date: news.formattedDate,
-                        author: news.author,
-                        url: window.location.href
-                    };
-                    window.newsPhotos = news.photos || (news.photo ? [news.photo] : []);
-                    document.getElementById('page-title')?.setAttribute('content', 'वॉयस ऑफ क्रांति | ' + news.heading);
-                    document.getElementById('meta-description')?.setAttribute('content', (news.content || '').replace(/<[^>]+>/g, '').slice(0, 155).trim());
-                    document.getElementById('link-canonical')?.setAttribute('href', (news.slug ? 'https://voiceofkranti.com/news/' + news.slug : 'https://voiceofkranti.com/news-detail.html?id=' + (news.id || news._id)));
-                    document.getElementById('og-image')?.setAttribute('content', firstPhoto);
-                    document.getElementById('og-image-secure')?.setAttribute('content', firstPhoto);
-                    document.getElementById('twitter-image')?.setAttribute('content', firstPhoto);
-                    incrementViewCount(resolvedId);
-                    loadRelatedArticles(resolvedId);
-                    return;
-                }
-                
                 newsDetail.innerHTML = `
                     <article class="news-detail-article">
                         <nav class="nd-breadcrumb">

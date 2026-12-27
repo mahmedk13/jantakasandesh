@@ -499,6 +499,31 @@ function stripEmbeddedMediaFromPreview(text) {
         .slice(0, 160);
 }
 
+function summarizeNewsList(articles) {
+    return articles.map(article => {
+        const hasPhoto = Array.isArray(article.photos) && article.photos.length > 0;
+        return {
+            id: article.id || (article._id && article._id.toString()),
+            slug: article.slug,
+            heading: article.heading,
+            category: article.category,
+            date: article.date,
+            author: article.author,
+            rssSource: article.rssSource,
+            rssLink: article.rssLink,
+            photos: hasPhoto ? [article.photos[0]] : [],
+            photo: hasPhoto ? undefined : article.photo,
+            isOriginal: article.isOriginal,
+            isImportant: article.isImportant,
+            importantAt: article.importantAt,
+            updatedAt: article.updatedAt,
+            full: article.full,
+            state: article.state,
+            preview: stripEmbeddedMediaFromPreview(article.content || '')
+        };
+    });
+}
+
 function timeAgoLabel(dateVal) {
     if (!dateVal) return '';
     let diff = Math.floor((Date.now() - new Date(dateVal).getTime()) / 1000);
@@ -2938,12 +2963,11 @@ app.get('/news/:slug', async (req, res) => {
 
         html = applyBrand(html, req.brand);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        // Edge-cache successfully rendered articles briefly — views are tracked via a
-        // separate client-triggered API call (not this SSR render), so a short cache
-        // window doesn't lose view counts, and an edit lands within ~1 min. Keep
-        // dbError/degraded fallback renders uncached so they're never stuck stale.
+        // Views are tracked separately, so cache successful article HTML for bots and
+        // repeat visitors while keeping browser freshness short. Never cache degraded
+        // fallback renders, so a database outage cannot become a cached soft failure.
         if (article && !dbError) {
-            res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=1800');
+            res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
         } else {
             res.setHeader('Cache-Control', 'no-store');
         }
@@ -3227,8 +3251,7 @@ app.get('/api/news/by-slug/:slug', async (req, res) => {
             }
         }
         if (!article) return res.status(404).json({ error: 'Not found' });
-        // Same window as the SSR article page, so edits still land within ~1 min.
-        setEdgeCache(res, 60);
+        res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
         res.json({ ...article, id: article._id.toString() });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -3253,7 +3276,7 @@ app.get('/api/news/by-id/:id', async (req, res) => {
         }
         const article = await News.findById(req.params.id).lean();
         if (!article) return res.status(404).json({ error: 'Not found' });
-        setEdgeCache(res, 60);
+        res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
         res.json({ ...article, id: article._id.toString() });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -3282,7 +3305,7 @@ app.get('/api/news/related/:id', async (req, res) => {
             // Find articles where heading matches any of the key words, same category preferred
             const keywordResults = await News.find(
                 { _id: { $ne: current._id }, heading: { $in: keywordRegexes } },
-                { heading: 1, photos: 1, slug: 1, date: 1, category: 1, content: 1 }
+                { heading: 1, photos: 1, slug: 1, date: 1, category: 1 }
             ).sort({ date: -1 }).limit(8).lean();
 
             // Score: count how many keywords match each result's heading
@@ -3301,7 +3324,7 @@ app.get('/api/news/related/:id', async (req, res) => {
             const existingIds = related.map(a => a._id);
             const fallback = await News.find(
                 { category: current.category, _id: { $ne: current._id, $nin: existingIds } },
-                { heading: 1, photos: 1, slug: 1, date: 1, category: 1, content: 1 }
+                { heading: 1, photos: 1, slug: 1, date: 1, category: 1 }
             ).sort({ date: -1 }).limit(4 - related.length).lean();
             related = [...related, ...fallback.map(a => ({ ...a, id: a._id.toString() }))];
         }
@@ -3373,7 +3396,7 @@ app.get('/c/:category', async (req, res) => {
         catch (_) { return res.redirect(301, '/'); }
 
         const pageUrl = `https://voiceofkranti.com/c/${catId}${state ? `?state=${encodeURIComponent(state)}` : ''}`;
-        const payload = JSON.stringify(initialNews).replace(/<\/script>/gi, '<\\/script>');
+        const payload = JSON.stringify(summarizeNewsList(initialNews)).replace(/<\/script>/gi, '<\\/script>');
 
         // Inject pre-filtered news + active category so the page renders instantly
         html = html.replace('</head>',
@@ -3398,7 +3421,7 @@ app.get('/c/:category', async (req, res) => {
         // Same short edge cache as homepage; skip for state-filtered rajya views since
         // those already bypass the in-memory cache and are cheap/low-traffic anyway.
         if (!state) {
-            res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=1800');
+            res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
         }
         res.send(html);
     } catch (err) {
@@ -3415,6 +3438,7 @@ app.get('/news-detail.html', async (req, res, next) => {
     try {
         const article = await News.findById(id, { slug: 1 }).lean();
         if (article && article.slug) {
+            res.set('Cache-Control', 'public, max-age=3600, s-maxage=86400');
             return res.redirect(301, `/news/${article.slug}`);
         }
     } catch (_) { /* invalid id — fall through to static */ }
@@ -3436,7 +3460,7 @@ BRANDABLE_STATIC_PAGES.forEach(name => {
         // These pages are near-static (only brand name/logo varies by hostname) but had
         // NO Cache-Control at all — every hit, including repeat SEO-bot crawls, was a
         // full uncached origin transfer. Safe to cache hard since content rarely changes.
-        res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+        res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
         sendBranded(req, res, path.join(__dirname, 'public', name), 'text/html; charset=utf-8');
     });
 });
@@ -3732,8 +3756,8 @@ ${urls}
 });
 
 // ── Real-time RSS feed (WordPress-style /feed/) ──────────────────────────────
-// Edge-cached 1h fresh / up to 24h stale-while-revalidate — matches the sitemaps'
-// precedent. A brand-new article being up to ~1h late to the feed is an acceptable
+// Edge-cached 4h fresh with stale-while-revalidate for the rest of a 24h window.
+// A brand-new article being up to ~4h late to the feed is an acceptable
 // tradeoff for not paying full DB-query + full-article-HTML origin cost on every
 // single bot/aggregator poll (feed polling is frequent and the response now carries
 // full article bodies, not a short teaser).
@@ -3849,7 +3873,7 @@ ${items}
 </rss>`;
 
         res.set('Content-Type', 'application/rss+xml; charset=utf-8');
-        res.set('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=82800');
+        res.set('Cache-Control', 'public, max-age=300, s-maxage=14400, stale-while-revalidate=72000');
         res.send(xml);
     } catch (err) {
         console.error('Feed route error:', err.message);
@@ -3938,7 +3962,7 @@ app.get('/', async (req, res) => {
             } catch (_) { /* DB slow/unavailable — render the shell now, client JS fetches /api/news itself */ }
         }
         let html = require('fs').readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
-        const payload = JSON.stringify(initialNews).replace(/<\/script>/gi, '<\\/script>');
+        const payload = JSON.stringify(summarizeNewsList(initialNews)).replace(/<\/script>/gi, '<\\/script>');
         html = html.replace('</head>', `<script>window.__INITIAL_NEWS__=${payload};</script></head>`);
         // Inject SSR news cards so crawlers see real headlines without running JS
         html = html.replace('<!-- filled instantly by server-injected __INITIAL_NEWS__ -->', renderHomepageSSR(initialNews, null));
@@ -3946,7 +3970,7 @@ app.get('/', async (req, res) => {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         // Edge cache — offloads repeat homepage hits to Vercel's CDN instead of
         // re-running SSR/brand rewriting per request; client JS still re-fetches /api/news.
-        res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=1800');
+        res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
         res.send(html);
     } catch (err) {
         // Fall back to static file if SSR fails
@@ -4143,12 +4167,14 @@ app.get('/api/news', async (req, res) => {
         const writtenOnly = req.query.written === 'true';
         const source = req.query.source;
         const fullOnly = req.query.full === 'true' || req.query.full === '1';
+        const summaryOnly = req.query.summary === 'true';
         const hours = parseFloat(req.query.hours) || null;
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
         const skip = Math.max(parseInt(req.query.skip, 10) || 0, 0);
         // Authenticated admin requests always bypass the cache — they need to see their
         // own just-published/edited article immediately, not a stale pre-edit snapshot.
         const isAdminRequest = !!(req.session && req.session.isAuthenticated);
+        const formatResponse = data => summaryOnly && !isAdminRequest ? summarizeNewsList(data) : data;
         const cacheAllowed = !source && !fullOnly && !req.query.limit && !req.query.skip && !hours && !state && !isAdminRequest;
         const cacheKey = source === 'pb' ? 'pb' : (fullOnly ? 'full' : (writtenOnly ? 'written' : (category || 'all')));
 
@@ -4168,7 +4194,8 @@ app.get('/api/news', async (req, res) => {
             const sorted = filtered.sort((a, b) => new Date(b.date) - new Date(a.date));
             const paged = sorted.slice(skip, skip + limit);
             // No DB in this fallback mode, so the "real author" tier can't be checked here.
-            return res.json((!writtenOnly && skip === 0) ? curateNewsFeed(paged, new Set()) : paged);
+            const result = (!writtenOnly && skip === 0) ? curateNewsFeed(paged, new Set()) : paged;
+            return res.json(formatResponse(result));
         }
 
         // On cold start retry DB connection; return 503 if still not ready so client retries quickly.
@@ -4222,19 +4249,19 @@ app.get('/api/news', async (req, res) => {
         if (cacheAllowed) {
             // Public, cacheable query shape — let Vercel's edge serve repeat hits
             // directly without invoking the function at all (cuts invocations + CPU).
-            res.set('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=1800');
+            res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
             const cached = newsCache.get(cacheKey);
             if (cached) {
                 if (cached.expires > Date.now()) {
                     res.set('X-Cache', 'HIT');
-                    return res.json(cached.data);
+                    return res.json(formatResponse(cached.data));
                 }
                 // Stale: a fresh query on the shared Atlas tier can take 10s+, so never make
                 // the user wait on it — serve the last-known data now and refresh in the
                 // background for the next request. Avoid piling up duplicate refreshes if
                 // several requests arrive while one is already in flight.
                 res.set('X-Cache', 'STALE');
-                res.json(cached.data);
+                res.json(formatResponse(cached.data));
                 if (!cached.refreshing) {
                     cached.refreshing = true;
                     fetchNewsForCache(cacheKey, query, writtenOnly, skip, limit)
@@ -4247,8 +4274,11 @@ app.get('/api/news', async (req, res) => {
 
         // No cache entry at all (first request for this key, or just invalidated) — must query now.
         const finalNewsData = await fetchNewsForCache(cacheKey, query, writtenOnly, skip, limit);
+        if (!cacheAllowed && !isAdminRequest) {
+            res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
+        }
         res.set('X-Cache', 'MISS');
-        res.json(finalNewsData);
+        res.json(formatResponse(finalNewsData));
     } catch (error) {
         console.error('Error fetching news:', error);
         res.status(500).json({ error: 'Failed to fetch news' });

@@ -13,7 +13,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#ff9933">
     <title>लाइव फीड — ताज़ा खबरें | वॉयस ऑफ क्रांति</title>
-    <meta name="description" content="वॉयस ऑफ क्रांति की ताज़ातरीन खबरें — आगमन समय के अनुसार। हर मिनट अपडेट।">
+    <meta name="description" content="वॉयस ऑफ क्रांति की ताज़ातरीन खबरें — आगमन समय के अनुसार।">
     <meta name="robots" content="noindex, follow">
     <link rel="preload" href="/styles.css?v=21" as="style">
     <link rel="stylesheet" href="/styles.css?v=21" media="print" onload="this.media='all'">
@@ -225,7 +225,7 @@
 
     <div class="lf-hero">
         <h1><span class="lf-live-dot"></span><span id="feedHeroTitle">लाइव न्यूज़ फीड</span></h1>
-        <p id="feedHeroSubtitle">ताज़ातरीन खबरें — आगमन समय के अनुसार · हर 60 सेकंड में ऑटो-रिफ्रेश</p>
+        <p id="feedHeroSubtitle">ताज़ातरीन खबरें — आगमन समय के अनुसार · नई खबरों के लिए रिफ्रेश बटन दबाएँ</p>
     </div>
 
     <div class="lf-controls">
@@ -244,6 +244,7 @@
     const urlParams = new URLSearchParams(window.location.search);
     const pbOnly = urlParams.get('source') === 'pb';
     const fullOnly = urlParams.get('full') === 'true' || urlParams.get('full') === '1';
+    const autoRefreshEnabled = fullOnly;
 
     const feedHeroTitle = document.getElementById('feedHeroTitle');
     const feedHeroSubtitle = document.getElementById('feedHeroSubtitle');
@@ -252,10 +253,10 @@
     }
     if (feedHeroSubtitle) {
         feedHeroSubtitle.textContent = pbOnly
-            ? 'प्रसार भारती समाचार — आगमन समय के अनुसार'
+            ? 'प्रसार भारती समाचार — आगमन समय के अनुसार · स्वतः अपडेट बंद'
             : fullOnly
                 ? 'केवल full-tagged लेखों की सूची — पूर्ण समाचार फीड'
-                : 'ताज़ातरीन खबरें — आगमन समय के अनुसार · हर 60 सेकंड में ऑटो-रिफ्रेश';
+                : 'ताज़ातरीन खबरें — आगमन समय के अनुसार · नई खबरों के लिए रिफ्रेश बटन दबाएँ';
     }
 
     const categoryNames = {
@@ -299,7 +300,8 @@
         return url;
     }
 
-    let refreshTimer = null, countdown = 60;
+    const REFRESH_INTERVAL_SECONDS = 300;
+    let refreshTimer = null, countdown = REFRESH_INTERVAL_SECONDS;
     const PAGE_SIZE = 25;
     let currentSkip = 0;
     let hasMore = true;
@@ -307,14 +309,18 @@
     let allArticles = [];
 
     async function loadFeed(manual) {
-        if (isLoadingMore || (!manual && !hasMore)) return;
+        if (isLoadingMore) {
+            if (manual && autoRefreshEnabled) startCountdown();
+            return;
+        }
+        if (!manual && !hasMore) return;
         if (manual) {
             clearInterval(refreshTimer);
-            countdown = 60;
+            refreshTimer = null;
+            countdown = REFRESH_INTERVAL_SECONDS;
             currentSkip = 0;
             allArticles = [];
             hasMore = true;
-            startCountdown();
         }
         isLoadingMore = true;
         try {
@@ -322,6 +328,7 @@
             if (!fullOnly) params.set('hours', '24');  // live/pb feeds: last 24h only; full feed: no date cap
             if (pbOnly) params.set('source', 'pb');
             if (fullOnly) params.set('full', 'true');
+            params.set('summary', 'true');
             const res = await fetch('/api/news?' + params.toString(), { credentials: 'same-origin' });
             if (!res.ok) throw new Error('HTTP ' + res.status);
             let articles = await res.json();
@@ -349,11 +356,11 @@
             currentSkip += rawCount;
             hasMore = rawCount >= PAGE_SIZE;
             if (pbOnly) {
-                document.getElementById('refreshInfo').textContent = 'प्रसार भारती समाचार — आगमन समय के अनुसार';
+                document.getElementById('refreshInfo').textContent = 'प्रसार भारती समाचार — स्वतः अपडेट बंद';
             } else if (fullOnly) {
                 document.getElementById('refreshInfo').textContent = 'पूर्ण खबरें — केवल full-tagged लेख';
             } else {
-                document.getElementById('refreshInfo').textContent = 'लोड हो रहा है...';
+                document.getElementById('refreshInfo').textContent = 'नई खबरों के लिए “अभी रिफ्रेश करें” दबाएँ';
             }
             allArticles.sort(function(a, b) { return correctArticleDate(b.date) - correctArticleDate(a.date); });
             renderFeed(allArticles);
@@ -362,6 +369,7 @@
             document.getElementById('feed').innerHTML = '<div class="lf-empty">लोड करने में त्रुटि हुई। रिफ्रेश करें।</div>';
         } finally {
             isLoadingMore = false;
+            if (manual && autoRefreshEnabled) startCountdown();
         }
     }
 
@@ -420,14 +428,17 @@
     }
 
     function startCountdown() {
-        countdown = 60;
+        clearInterval(refreshTimer);
+        countdown = REFRESH_INTERVAL_SECONDS;
         refreshTimer = setInterval(() => {
+            if (document.visibilityState !== 'visible') return;
             countdown--;
             const el = document.getElementById('refreshInfo');
             if (el) el.textContent = 'अगला रिफ्रेश: ' + countdown + ' सेकंड में';
             if (countdown <= 0) {
                 clearInterval(refreshTimer);
-                loadFeed(true).then(() => startCountdown());
+                refreshTimer = null;
+                loadFeed(true);
             }
         }, 1000);
     }
@@ -451,7 +462,7 @@
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     loadFeed(true);
-    startCountdown();
+    if (autoRefreshEnabled) startCountdown();
     </script>
 </body>
 </html>

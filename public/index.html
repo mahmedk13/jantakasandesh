@@ -588,7 +588,11 @@
                         allNewsData = window.__INITIAL_NEWS__;
                         window.__INITIAL_NEWS__ = null;
                     } else {
-                        const url = writtenOnly ? '/api/news?written=true' : (currentCategory === 'all' ? '/api/news' : '/api/news?category=' + currentCategory + (currentState ? '&state=' + encodeURIComponent(currentState) : ''));
+                        const url = writtenOnly
+                            ? '/api/news?written=true&summary=true'
+                            : (currentCategory === 'all'
+                                ? '/api/news?summary=true'
+                                : '/api/news?category=' + currentCategory + (currentState ? '&state=' + encodeURIComponent(currentState) : '') + '&summary=true');
                         response = await fetch(url, { credentials: 'same-origin' });
                         allNewsData = response.ok ? await response.json() : [];
                     }
@@ -764,7 +768,7 @@
                     if (serverHasOlderNews && !writtenOnly) {
                         try {
                             const olderUrl = (currentCategory === 'all' ? '/api/news?' : '/api/news?category=' + currentCategory + '&')
-                                + 'skip=' + allNewsData.length + '&limit=100'
+                                + 'skip=' + allNewsData.length + '&limit=100&summary=true'
                                 + (currentState ? '&state=' + encodeURIComponent(currentState) : '');
                             const olderResp = await fetch(olderUrl, { credentials: 'same-origin' });
                             const olderData = olderResp.ok ? (await olderResp.json()).filter(function(n) { return !n.isOriginal; }) : [];
@@ -828,7 +832,7 @@
                     var slot = tier >= 3 ? Math.max(5, ai) : prominentFilled;
                     if (tier < 3) prominentFilled++;
                     if (slot === 0) {
-                        var leadDesc = stripEmbeddedMediaFromPreview(news.content || '');
+                        var leadDesc = news.preview || stripEmbeddedMediaFromPreview(news.content || '');
                         leadHtml = '<article class="nc-lead" onclick="' + nav + '">' +
                             '<div class="nc-lead-img">' + ncImg(fp, news.heading, true) + '</div>' +
                             '<div class="nc-lead-body">' +
@@ -969,7 +973,9 @@
 
         loadNews();
         window.addEventListener('scroll', handleScroll);
-        setInterval(function() { if (currentPage <= 1) loadNews(true); }, 120000);
+        setInterval(function() {
+            if (currentPage <= 1 && document.visibilityState === 'visible') loadNews(true);
+        }, 300000);
     </script>
 
     <!-- Cookie Consent -->

@@ -2,10 +2,8 @@ name: Sync PB SHABD News
 
 on:
   schedule:
-    # Every 3 hours, but skip 12am-9am IST (no new PB SHABD stories overnight).
-    # Cron is UTC; IST = UTC+5:30, so minute :30 lines up exactly on IST hour marks.
-    # UTC 3,6,9,12,15 (+:30) = IST 09:00,12:00,15:00,18:00,21:00; 16-27(=0-2) UTC (IST 00:00-08:30) skipped.
-    - cron: '30 3,6,9,12,15 * * *'
+    # 12:00, 17:00, and 21:00 IST (06:30, 11:30, and 15:30 UTC).
+    - cron: '30 6,11,15 * * *'
   workflow_dispatch:           # manual trigger
 
 concurrency:

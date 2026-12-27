@@ -19,27 +19,5 @@
     },
     { "src": "/(.*)", "dest": "/server.js" }
   ],
-  "regions": ["bom1"],
-  "crons": [
-    {
-      "path": "/api/cron/generate-daily-article",
-      "schedule": "0 6 * * *"
-    },
-    {
-      "path": "/api/cron/generate-aaj-ka-itihas",
-      "schedule": "30 6 * * *"
-    },
-    {
-      "path": "/api/cron/generate-explainers",
-      "schedule": "15 0 * * *"
-    },
-    {
-      "path": "/api/cron/generate-shorts",
-      "schedule": "30 0 * * *"
-    },
-    {
-      "path": "/api/cron/generate-ka-mat",
-      "schedule": "45 0 * * *"
-    }
-  ]
+  "regions": ["bom1"]
 }
