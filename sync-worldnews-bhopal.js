@@ -28,6 +28,7 @@ const CRIME_TERMS = [
     'अपराध', 'हत्या', 'चोरी', 'डकैती', 'दुष्कर्म', 'बलात्कार', 'गिरफ्तार',
     'लूट', 'पुलिस', 'आरोपी', 'crime', 'murder', 'theft', 'robbery', 'police',
 ];
+const NAIDUNIA_PAGE_CHROME = /Jagran Josh|Her Zindagi|Onlymyhealth|Vishvas News|राज्य चुनें|नईदुनिया ट्रेंडिंग|समृद्ध उत्तराखंड|मध्य प्रदेश\+|उत्तर प्रदेश\+|टेक्नोलॉजी\+|ताजा खबरें\+|Move to Naidunia APP|Edited By\s*:|Publish Date\s*:|Updated Date\s*:|को पसंदीदा स्रोत बनाएं/i;
 
 function istDateParts(date) {
     const parts = new Intl.DateTimeFormat('en-US', {
@@ -126,9 +127,37 @@ function normalizeLink(link) {
     }
 }
 
-function buildArticleContent(summary, text) {
-    const cleanSummary = cleanText(summary);
-    const cleanArticle = cleanText(text);
+function cleanArticleText(value, heading) {
+    let text = cleanText(value);
+    const cleanHeading = cleanText(heading);
+    if (cleanHeading) {
+        const headingIndex = text.toLocaleLowerCase().indexOf(cleanHeading.toLocaleLowerCase());
+        if (headingIndex >= 0) text = text.slice(headingIndex + cleanHeading.length);
+    }
+
+    return text
+        .replace(/\bBy\s+[^.\n]*?(?=\s*Edited By\s*:|\s*Publish Date\s*:|\n|$)/gi, ' ')
+        .replace(/\bEdited By\s*:\s*[^.\n]*?(?=\s*Publish Date\s*:|\n|$)/gi, ' ')
+        .replace(/\b(?:Publish|Updated) Date\s*:\s*[^\n]*/gi, ' ')
+        .replace(/को पसंदीदा स्रोत बनाएं|Move to Naidunia APP/gi, ' ')
+        .replace(/Jagran Josh|Her Zindagi|Onlymyhealth|Vishvas News/gi, ' ')
+        .replace(/(?:^|\n)\s*(?:राज्य चुनें|नईदुनिया ट्रेंडिंग|समृद्ध उत्तराखंड|मध्य प्रदेश\+|उत्तर प्रदेश\+|टेक्नोलॉजी\+|ताजा खबरें\+)\s*(?=\n|$)/gi, '\n')
+        .replace(/(?:^|\n)\s*यह भी पढ़ें\s*[-–:].*$/gim, '')
+        .replace(/(?:^|\n)\s*एक क्लिक पर पढ़ें[\s\S]*$/i, '')
+        .replace(/(?:^|\n)\s*Tags:\s*[\s\S]*$/i, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n[ \t]+/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+function hasPageChrome(value) {
+    return NAIDUNIA_PAGE_CHROME.test(String(value || ''));
+}
+
+function buildArticleContent(summary, text, heading) {
+    const cleanSummary = cleanArticleText(summary, heading);
+    const cleanArticle = cleanArticleText(text, heading);
     if (!cleanArticle) return cleanSummary;
     if (!cleanSummary) return cleanArticle;
 
@@ -349,14 +378,14 @@ function buildCandidates(items, dateKey) {
 
         const summary = typeof item.summary === 'string' ? item.summary : '';
         const text = typeof item.text === 'string' ? item.text : '';
-        const content = buildArticleContent(summary, text);
+        const content = buildArticleContent(summary, text, heading);
         if (!content) continue;
         const imageUrl = getImageUrl(item);
         candidates.push({
             heading,
             headingNorm,
             content,
-            full: Boolean(cleanText(text)),
+            full: Boolean(cleanArticleText(text, heading)),
             category: categoryFor(heading, content),
             author: 'JKS News Desk',
             photos: imageUrl ? [imageUrl] : [],
@@ -377,21 +406,26 @@ function buildCandidates(items, dateKey) {
 }
 
 async function importCandidates(candidates) {
-    if (!candidates.length) return { imported: 0, duplicates: 0 };
-
     await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
     try {
+        const cleaned = await repairNaiduniaArticles();
+        if (!candidates.length) return { imported: 0, duplicates: 0, cleaned };
+
         const links = candidates.map(item => item.rssLink);
         const norms = candidates.map(item => item.headingNorm);
         const existing = await News.find({
             $or: [{ rssLink: { $in: links } }, { headingNorm: { $in: norms } }],
-        }, { rssLink: 1, headingNorm: 1 }).lean();
-        const existingLinks = new Set(existing.map(item => normalizeLink(item.rssLink)).filter(Boolean));
+        }, { rssLink: 1, headingNorm: 1, content: 1 }).lean();
+        const existingByLink = new Map(existing
+            .filter(item => item.rssLink)
+            .map(item => [normalizeLink(item.rssLink), item]));
         const existingNorms = new Set(existing.map(item => item.headingNorm).filter(Boolean));
-        const fresh = candidates.filter(item =>
-            !existingLinks.has(normalizeLink(item.rssLink)) && !existingNorms.has(item.headingNorm)
-        );
-        if (!fresh.length) return { imported: 0, duplicates: candidates.length };
+        const fresh = [];
+        for (const candidate of candidates) {
+            if (existingByLink.has(normalizeLink(candidate.rssLink)) || existingNorms.has(candidate.headingNorm)) continue;
+            fresh.push(candidate);
+        }
+        if (!fresh.length) return { imported: 0, duplicates: candidates.length, cleaned };
 
         for (let index = 0; index < fresh.length; index++) {
             const article = fresh[index];
@@ -411,10 +445,35 @@ async function importCandidates(candidates) {
             await new News(article).save();
             console.log(`Imported: ${article.heading} [${article.rssSource}]`);
         }
-        return { imported: fresh.length, duplicates: candidates.length - fresh.length };
+        return { imported: fresh.length, duplicates: candidates.length - fresh.length, cleaned };
     } finally {
         await mongoose.disconnect();
     }
+}
+
+async function repairNaiduniaArticles() {
+    const dirtyArticles = await News.find({
+        rssLink: /^https?:\/\/(?:www\.)?naidunia\.com\//i,
+        content: NAIDUNIA_PAGE_CHROME,
+    }, { heading: 1, content: 1 }).limit(100).lean();
+    let cleaned = 0;
+
+    for (const article of dirtyArticles) {
+        const content = cleanArticleText(article.content, article.heading);
+        if (!content || content === article.content || hasPageChrome(content)) continue;
+
+        const result = await News.updateOne(
+            { _id: article._id, content: article.content },
+            { $set: { content } }
+        );
+        if (result.modifiedCount === 1) {
+            cleaned++;
+            console.log(`Removed publisher page chrome from existing article: ${article.heading}`);
+        } else {
+            console.warn(`Could not clean existing article (it may have changed concurrently): ${article.heading}`);
+        }
+    }
+    return cleaned;
 }
 
 async function main() {
@@ -429,7 +488,7 @@ async function main() {
     console.log(`API results: ${items.length}; same-day import candidates: ${candidates.length}.`);
 
     const result = await importCandidates(candidates);
-    console.log(`World News import complete: ${result.imported} imported, ${result.duplicates} duplicates.`);
+    console.log(`World News import complete: ${result.imported} imported, ${result.duplicates} duplicates, ${result.cleaned} existing articles cleaned.`);
 }
 
 if (require.main === module) {
@@ -443,9 +502,12 @@ if (require.main === module) {
 module.exports = {
     buildArticleContent,
     buildCandidates,
+    cleanArticleText,
     fetchWithRetry,
     getIstDayWindow,
+    hasPageChrome,
     isSameIstDay,
     normalizeHeading,
     parsePublishDate,
+    repairNaiduniaArticles,
 };
