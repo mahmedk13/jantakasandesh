@@ -1,0 +1,451 @@
+#!/usr/bin/env node
+require('dotenv').config();
+
+const mongoose = require('mongoose');
+const ImageKit = require('imagekit');
+const sharp = require('sharp');
+const { News, generateSlug } = require('./models/News');
+
+const API_URL = 'https://api.worldnewsapi.com/search-news';
+const TIME_ZONE = 'Asia/Kolkata';
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const RESULT_LIMIT = 20;
+const MAX_RETRIES = 3;
+const MAX_RETRY_WAIT_MS = 3 * 60 * 1000;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+const imagekit = process.env.IMAGEKIT_PUBLIC_KEY
+    && process.env.IMAGEKIT_PRIVATE_KEY
+    && process.env.IMAGEKIT_URL_ENDPOINT
+    ? new ImageKit({
+        publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
+        privateKey: process.env.IMAGEKIT_PRIVATE_KEY,
+        urlEndpoint: process.env.IMAGEKIT_URL_ENDPOINT,
+    })
+    : null;
+
+const CRIME_TERMS = [
+    'अपराध', 'हत्या', 'चोरी', 'डकैती', 'दुष्कर्म', 'बलात्कार', 'गिरफ्तार',
+    'लूट', 'पुलिस', 'आरोपी', 'crime', 'murder', 'theft', 'robbery', 'police',
+];
+
+function istDateParts(date) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(date);
+    return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+}
+
+function formatApiDate(date) {
+    return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function getIstDayWindow(now = new Date()) {
+    const { year, month, day } = istDateParts(now);
+    const dateKey = `${year}-${month}-${day}`;
+    const startUtc = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)) - IST_OFFSET_MS);
+    const endUtc = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + 1) - IST_OFFSET_MS);
+    return {
+        dateKey,
+        startUtc,
+        endUtc,
+        earliestPublishDate: formatApiDate(startUtc),
+        latestPublishDate: formatApiDate(endUtc),
+    };
+}
+
+function parsePublishDate(value) {
+    if (!value) return null;
+    const raw = String(value).trim();
+    const utcTimestamp = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(raw)
+        ? `${raw.replace(' ', 'T')}Z`
+        : raw;
+    const date = new Date(utcTimestamp);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function isSameIstDay(date, dateKey) {
+    if (!date || Number.isNaN(date.getTime())) return false;
+    const parts = istDateParts(date);
+    return `${parts.year}-${parts.month}-${parts.day}` === dateKey;
+}
+
+function decodeCodePoint(value, radix = 10) {
+    const codePoint = parseInt(value, radix);
+    return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : ' ';
+}
+
+function cleanText(value) {
+    if (typeof value !== 'string') return '';
+    return value
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;|&#160;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&#(\d+);/g, (_, n) => decodeCodePoint(n))
+        .replace(/&#x([0-9a-f]+);/gi, (_, n) => decodeCodePoint(n, 16))
+        .replace(/&[a-z]+;/gi, ' ')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n[ \t]+/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+function normalizeHeading(heading) {
+    return String(heading || '')
+        .toLowerCase()
+        .replace(/[^\u0900-\u097fa-z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60);
+}
+
+function normalizeLink(link) {
+    try {
+        const url = new URL(link);
+        url.hash = '';
+        for (const key of [...url.searchParams.keys()]) {
+            if (/^(utm_.+|gclid|fbclid)$/i.test(key)) url.searchParams.delete(key);
+        }
+        url.searchParams.sort();
+        return url.toString().replace(/\/$/, '');
+    } catch {
+        return String(link || '').trim();
+    }
+}
+
+function buildArticleContent(summary, text) {
+    const cleanSummary = cleanText(summary);
+    const cleanArticle = cleanText(text);
+    if (!cleanArticle) return cleanSummary;
+    if (!cleanSummary) return cleanArticle;
+
+    const normalizedArticle = cleanArticle.toLowerCase().replace(/\s+/g, ' ');
+    const normalizedSummary = cleanSummary.toLowerCase().replace(/\s+/g, ' ');
+    return normalizedArticle.includes(normalizedSummary)
+        ? cleanArticle
+        : `${cleanSummary}\n\n${cleanArticle}`;
+}
+
+function getSourceName(item, articleUrl) {
+    const source = item.source;
+    if (typeof source === 'string' && source.trim()) return source.trim();
+    if (source && typeof source === 'object') {
+        const name = source.name || source.title || source.domain;
+        if (typeof name === 'string' && name.trim()) return name.trim();
+    }
+    try {
+        return new URL(articleUrl).hostname.replace(/^www\./i, '');
+    } catch {
+        return 'World News API';
+    }
+}
+
+function getImageUrl(item) {
+    const image = item.image || item.image_url || item.thumbnail;
+    const candidate = typeof image === 'string'
+        ? image
+        : image && typeof image === 'object'
+            ? image.url
+            : Array.isArray(item.images)
+                ? item.images[0]
+                : '';
+    try {
+        const url = new URL(candidate);
+        return ['http:', 'https:'].includes(url.protocol) ? url.toString() : '';
+    } catch {
+        return '';
+    }
+}
+
+function categoryFor(title, content) {
+    const text = `${title || ''} ${content || ''}`.toLowerCase();
+    return CRIME_TERMS.some(term => text.includes(term)) ? 'crime' : 'bhopal';
+}
+
+function delay(milliseconds) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+function retryAfterMilliseconds(value) {
+    if (!value) return null;
+    if (/^\d+(?:\.\d+)?$/.test(value.trim())) return Math.ceil(Number(value) * 1000);
+    const retryAt = Date.parse(value);
+    return Number.isNaN(retryAt) ? null : Math.max(0, retryAt - Date.now());
+}
+
+function logQuota(response) {
+    const used = response.headers.get('x-api-quota-used');
+    const left = response.headers.get('x-api-quota-left');
+    if (used !== null || left !== null) {
+        console.log(`World News API quota: used=${used || 'unknown'}, left=${left || 'unknown'}`);
+    }
+}
+
+async function fetchWithRetry(url, apiKey) {
+    for (let attempt = 0; ; attempt++) {
+        let response;
+        try {
+            response = await fetch(url, {
+                headers: {
+                    'x-api-key': apiKey,
+                    Accept: 'application/json',
+                },
+                signal: AbortSignal.timeout(20000),
+            });
+        } catch (error) {
+            if (attempt >= MAX_RETRIES) {
+                throw new Error(`World News API request failed after retries: ${error.message}`);
+            }
+            const waitMs = Math.min(5000 * (2 ** attempt), MAX_RETRY_WAIT_MS);
+            console.warn(`World News API network error; retrying in ${Math.ceil(waitMs / 1000)}s.`);
+            await delay(waitMs);
+            continue;
+        }
+
+        logQuota(response);
+        if (response.ok) return response;
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 402) {
+            throw new Error('World News API daily point quota is exhausted (HTTP 402); no retry attempted.');
+        }
+
+        const isRateLimited = response.status === 429;
+        const isTemporaryServerError = response.status >= 500 && response.status <= 599;
+        if (!isRateLimited && !isTemporaryServerError) {
+            throw new Error(`World News API returned HTTP ${response.status}; check the API key, request, and plan.`);
+        }
+
+        const quotaLeftHeader = response.headers.get('x-api-quota-left');
+        const quotaLeft = quotaLeftHeader === null ? Number.NaN : Number(quotaLeftHeader);
+        if (isRateLimited && Number.isFinite(quotaLeft) && quotaLeft <= 0) {
+            throw new Error('World News API reports no quota remaining (HTTP 429); no retry attempted.');
+        }
+        if (attempt >= MAX_RETRIES) {
+            throw new Error(`World News API returned HTTP ${response.status} after ${attempt + 1} attempts.`);
+        }
+
+        const requestedWait = isRateLimited
+            ? retryAfterMilliseconds(response.headers.get('retry-after'))
+            : null;
+        const waitMs = requestedWait === null
+            ? (isRateLimited ? 30000 * (attempt + 1) : 2000 * (attempt + 1))
+            : requestedWait;
+        if (waitMs > MAX_RETRY_WAIT_MS) {
+            throw new Error(`World News API returned HTTP ${response.status} with Retry-After beyond the safe wait; this run stopped without retrying.`);
+        }
+
+        console.warn(`World News API returned HTTP ${response.status}; retrying in ${Math.ceil(waitMs / 1000)}s.`);
+        await delay(waitMs);
+    }
+}
+
+async function fetchWorldNews(apiKey, window) {
+    const url = new URL(API_URL);
+    url.search = new URLSearchParams({
+        text: 'Bhopal',
+        'source-country': 'in',
+        language: 'hi',
+        sort: 'publish-time',
+        'sort-direction': 'DESC',
+        number: String(RESULT_LIMIT),
+        'earliest-publish-date': window.earliestPublishDate,
+        'latest-publish-date': window.latestPublishDate,
+    });
+
+    const response = await fetchWithRetry(url, apiKey);
+    let data;
+    try {
+        data = await response.json();
+    } catch {
+        throw new Error('World News API returned invalid JSON.');
+    }
+    if (!data || !Array.isArray(data.news)) {
+        throw new Error('World News API response did not contain a news array.');
+    }
+    return data.news;
+}
+
+async function readImageResponse(response) {
+    const contentLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_BYTES) {
+        throw new Error('Image exceeds the upload size limit.');
+    }
+    const chunks = [];
+    let totalBytes = 0;
+    for await (const chunk of response.body) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_IMAGE_BYTES) {
+            await response.body.cancel().catch(() => {});
+            throw new Error('Image exceeds the upload size limit.');
+        }
+        chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks, totalBytes);
+}
+
+async function uploadImage(imageUrl, fileName) {
+    if (!imageUrl || !imagekit) return imageUrl;
+    try {
+        const imageResponse = await fetch(imageUrl, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (compatible; VoiceOfKrantiNewsImporter/1.0)',
+                Accept: 'image/*',
+            },
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!imageResponse.ok || !imageResponse.headers.get('content-type')?.startsWith('image/')) {
+            console.warn('Image download failed; retaining the provider image URL.');
+            return imageUrl;
+        }
+        const imageBuffer = await readImageResponse(imageResponse);
+        const compressed = await sharp(imageBuffer)
+            .rotate()
+            .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+            .jpeg({ quality: 85, mozjpeg: true })
+            .toBuffer();
+        const uploaded = await imagekit.upload({
+            file: compressed,
+            fileName,
+            folder: 'news',
+            useUniqueFileName: true,
+        });
+        return uploaded.url || imageUrl;
+    } catch (error) {
+        console.warn(`Image upload failed (${error.message}); retaining the provider image URL.`);
+        return imageUrl;
+    }
+}
+
+function buildCandidates(items, dateKey) {
+    const seenLinks = new Set();
+    const seenHeadings = new Set();
+    const candidates = [];
+
+    for (const item of items) {
+        const heading = typeof item.title === 'string' ? item.title.trim() : '';
+        const rssLink = typeof item.url === 'string' ? item.url.trim() : '';
+        const date = parsePublishDate(item.publish_date);
+        if (!heading || !rssLink || !date || !isSameIstDay(date, dateKey)) continue;
+        if (!/^https?:\/\//i.test(rssLink)) continue;
+
+        const headingNorm = normalizeHeading(heading);
+        const normalizedLink = normalizeLink(rssLink);
+        if (!headingNorm || seenHeadings.has(headingNorm) || seenLinks.has(normalizedLink)) continue;
+        seenHeadings.add(headingNorm);
+        seenLinks.add(normalizedLink);
+
+        const summary = typeof item.summary === 'string' ? item.summary : '';
+        const text = typeof item.text === 'string' ? item.text : '';
+        const content = buildArticleContent(summary, text);
+        if (!content) continue;
+        const imageUrl = getImageUrl(item);
+        candidates.push({
+            heading,
+            headingNorm,
+            content,
+            full: Boolean(cleanText(text)),
+            category: categoryFor(heading, content),
+            author: 'JKS News Desk',
+            photos: imageUrl ? [imageUrl] : [],
+            date,
+            views: 0,
+            rssLink,
+            rssSource: getSourceName(item, rssLink),
+            formattedDate: new Intl.DateTimeFormat('hi-IN', {
+                timeZone: TIME_ZONE,
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+            }).format(date),
+            isOriginal: false,
+        });
+    }
+    return candidates;
+}
+
+async function importCandidates(candidates) {
+    if (!candidates.length) return { imported: 0, duplicates: 0 };
+
+    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    try {
+        const links = candidates.map(item => item.rssLink);
+        const norms = candidates.map(item => item.headingNorm);
+        const existing = await News.find({
+            $or: [{ rssLink: { $in: links } }, { headingNorm: { $in: norms } }],
+        }, { rssLink: 1, headingNorm: 1 }).lean();
+        const existingLinks = new Set(existing.map(item => normalizeLink(item.rssLink)).filter(Boolean));
+        const existingNorms = new Set(existing.map(item => item.headingNorm).filter(Boolean));
+        const fresh = candidates.filter(item =>
+            !existingLinks.has(normalizeLink(item.rssLink)) && !existingNorms.has(item.headingNorm)
+        );
+        if (!fresh.length) return { imported: 0, duplicates: candidates.length };
+
+        for (let index = 0; index < fresh.length; index++) {
+            const article = fresh[index];
+            if (article.photos[0]) {
+                article.photos = [await uploadImage(article.photos[0], `worldnews-bhopal-${Date.now()}-${index}.jpg`)];
+            }
+
+            const baseSlug = generateSlug(article.heading);
+            let slug = baseSlug;
+            let suffix = 1;
+            while (await News.findOne({ slug }).select('_id').lean()) {
+                suffix++;
+                slug = `${baseSlug}-${suffix}`;
+            }
+            article.slug = slug;
+
+            await new News(article).save();
+            console.log(`Imported: ${article.heading} [${article.rssSource}]`);
+        }
+        return { imported: fresh.length, duplicates: candidates.length - fresh.length };
+    } finally {
+        await mongoose.disconnect();
+    }
+}
+
+async function main() {
+    const apiKey = process.env.WORLDNEWS_API_KEY;
+    if (!apiKey) throw new Error('WORLDNEWS_API_KEY is not set; add it as a GitHub Actions secret.');
+    if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not set.');
+
+    const window = getIstDayWindow();
+    console.log(`Fetching up to ${RESULT_LIMIT} Hindi Bhopal stories for ${window.dateKey} (Asia/Kolkata).`);
+    const items = await fetchWorldNews(apiKey, window);
+    const candidates = buildCandidates(items, window.dateKey);
+    console.log(`API results: ${items.length}; same-day import candidates: ${candidates.length}.`);
+
+    const result = await importCandidates(candidates);
+    console.log(`World News import complete: ${result.imported} imported, ${result.duplicates} duplicates.`);
+}
+
+if (require.main === module) {
+    main().catch(async error => {
+        console.error(`World News import failed: ${error.message}`);
+        if (mongoose.connection.readyState !== 0) await mongoose.disconnect().catch(() => {});
+        process.exitCode = 1;
+    });
+}
+
+module.exports = {
+    buildArticleContent,
+    buildCandidates,
+    fetchWithRetry,
+    getIstDayWindow,
+    isSameIstDay,
+    normalizeHeading,
+    parsePublishDate,
+};

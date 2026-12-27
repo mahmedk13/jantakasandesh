@@ -1,0 +1,40 @@
+name: Fetch World News API Bhopal Stories
+
+on:
+  schedule:
+    # 11:00 and 21:00 IST (05:30 and 15:30 UTC); GitHub Actions schedules use UTC.
+    - cron: '30 5,15 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: fetch-worldnews-bhopal
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Import today's Bhopal news
+        run: node sync-worldnews-bhopal.js
+        env:
+          WORLDNEWS_API_KEY: ${{ secrets.WORLDNEWS_API_KEY }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          IMAGEKIT_PUBLIC_KEY: ${{ secrets.IMAGEKIT_PUBLIC_KEY }}
+          IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
+          IMAGEKIT_URL_ENDPOINT: ${{ secrets.IMAGEKIT_URL_ENDPOINT }}
