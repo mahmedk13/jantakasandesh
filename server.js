@@ -199,8 +199,7 @@ function plainBodyCharCount(content = '') {
     return cleanHtml(String(content || '')).replace(/\s+/g, ' ').trim().length;
 }
 
-// RSS/API-imported articles (not PB SHABD, not admin-written originals) are only
-// worth publishing once their body has real substance — gate at 1400 chars.
+// RSS/API imports default to 1400 chars; individual feeds may set a lower minimum.
 const MIN_IMPORTED_BODY_CHARS = 1400;
 
 function paragraphizeLegacyImportedText(content = '') {
@@ -907,7 +906,7 @@ const RSS_SOURCES = [
     { name: 'ABP Live MP-CG',    url: 'https://www.abplive.com/states/madhya-pradesh-chhattisgarh/feed',  defaultCategory: 'rajya',      fullContent: true  },
     { name: 'News18 Hindi MP',   url: 'https://hindi.news18.com/commonfeeds/v1/hin/rss/states/madhya-pradesh.xml', defaultCategory: 'rajya', fullContent: false },
     { name: 'Patrika Bhopal',    url: 'https://cms.patrika.com/googlefeed/blog/location/bhopal-news',     defaultCategory: 'bhopal',     fullContent: false },
-    { name: 'MP Breaking News', url: 'https://www.mpbreakingnews.in/feed', defaultCategory: 'rajya', fullContent: true },
+    { name: 'MP Breaking News', url: 'https://www.mpbreakingnews.in/feed', defaultCategory: 'rajya', fullContent: true, minBodyChars: 800 },
 ];
 
 // Domains to skip across all import sources (RSS, NewsData, GNews, Currents)
@@ -1190,7 +1189,7 @@ async function fetchAndImportRSS() {
             const pubDate = itemDate;
             const rawContent = item.content || item.contentSnippet || item.summary || item.title || '';
             const finalContent = paragraphizeLegacyImportedText(rawContent).slice(0, 2000);
-            if (plainBodyCharCount(finalContent) < MIN_IMPORTED_BODY_CHARS) continue;
+            if (plainBodyCharCount(finalContent) < (source.minBodyChars || MIN_IMPORTED_BODY_CHARS)) continue;
             const full = isFullArticleContent(finalContent);
 
             const category = mapRssCategory(item.categories, item.title, source.defaultCategory, finalContent);

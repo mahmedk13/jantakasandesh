@@ -8,6 +8,7 @@ const { News, generateSlug } = require('./models/News');
 
 const API_URL = 'https://api.worldnewsapi.com/search-news';
 const TIME_ZONE = 'Asia/Kolkata';
+const SITE_URL = (process.env.SITE_URL || 'https://voiceofkranti.com').replace(/\/$/, '');
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const RESULT_LIMIT = 20;
 const MAX_RETRIES = 3;
@@ -49,11 +50,14 @@ function getIstDayWindow(now = new Date()) {
     const dateKey = `${year}-${month}-${day}`;
     const startUtc = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)) - IST_OFFSET_MS);
     const endUtc = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + 1) - IST_OFFSET_MS);
+    const previousStartUtc = new Date(startUtc.getTime() - 24 * 60 * 60 * 1000);
+    const previousDateParts = istDateParts(new Date(startUtc.getTime() - 1));
     return {
         dateKey,
+        previousDateKey: `${previousDateParts.year}-${previousDateParts.month}-${previousDateParts.day}`,
         startUtc,
         endUtc,
-        earliestPublishDate: formatApiDate(startUtc),
+        earliestPublishDate: formatApiDate(previousStartUtc),
         latestPublishDate: formatApiDate(endUtc),
     };
 }
@@ -72,6 +76,17 @@ function isSameIstDay(date, dateKey) {
     if (!date || Number.isNaN(date.getTime())) return false;
     const parts = istDateParts(date);
     return `${parts.year}-${parts.month}-${parts.day}` === dateKey;
+}
+
+function isCurrentOrPreviousIstDay(date, dateKey) {
+    if (!date || Number.isNaN(date.getTime())) return false;
+    const [year, month, day] = dateKey.split('-').map(Number);
+    const previousDateKey = new Date(Date.UTC(year, month - 1, day) - 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
+    const parts = istDateParts(date);
+    const publishedDateKey = `${parts.year}-${parts.month}-${parts.day}`;
+    return publishedDateKey === dateKey || publishedDateKey === previousDateKey;
 }
 
 function decodeCodePoint(value, radix = 10) {
@@ -367,7 +382,7 @@ function buildCandidates(items, dateKey) {
         const heading = typeof item.title === 'string' ? item.title.trim() : '';
         const rssLink = typeof item.url === 'string' ? item.url.trim() : '';
         const date = parsePublishDate(item.publish_date);
-        if (!heading || !rssLink || !date || !isSameIstDay(date, dateKey)) continue;
+        if (!heading || !rssLink || !date || !isCurrentOrPreviousIstDay(date, dateKey)) continue;
         if (!/^https?:\/\//i.test(rssLink)) continue;
 
         const headingNorm = normalizeHeading(heading);
@@ -409,7 +424,7 @@ async function importCandidates(candidates) {
     await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
     try {
         const cleaned = await repairNaiduniaArticles();
-        if (!candidates.length) return { imported: 0, duplicates: 0, cleaned };
+        if (!candidates.length) return { imported: 0, duplicates: 0, cleaned, stories: [] };
 
         const links = candidates.map(item => item.rssLink);
         const norms = candidates.map(item => item.headingNorm);
@@ -425,8 +440,9 @@ async function importCandidates(candidates) {
             if (existingByLink.has(normalizeLink(candidate.rssLink)) || existingNorms.has(candidate.headingNorm)) continue;
             fresh.push(candidate);
         }
-        if (!fresh.length) return { imported: 0, duplicates: candidates.length, cleaned };
+        if (!fresh.length) return { imported: 0, duplicates: candidates.length, cleaned, stories: [] };
 
+        const stories = [];
         for (let index = 0; index < fresh.length; index++) {
             const article = fresh[index];
             if (article.photos[0]) {
@@ -442,10 +458,16 @@ async function importCandidates(candidates) {
             }
             article.slug = slug;
 
-            await new News(article).save();
+            const saved = await new News(article).save();
             console.log(`Imported: ${article.heading} [${article.rssSource}]`);
+            stories.push({
+                title: saved.heading,
+                slug: saved.slug,
+                source: saved.rssSource,
+                category: saved.category,
+            });
         }
-        return { imported: fresh.length, duplicates: candidates.length - fresh.length, cleaned };
+        return { imported: fresh.length, duplicates: candidates.length - fresh.length, cleaned, stories };
     } finally {
         await mongoose.disconnect();
     }
@@ -476,25 +498,106 @@ async function repairNaiduniaArticles() {
     return cleaned;
 }
 
+function escapeHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+async function sendReport({ imported, duplicates, cleaned, stories, error }) {
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+        console.warn('RESEND_API_KEY is not set; no World News email report sent.');
+        return;
+    }
+
+    const now = new Date().toLocaleString('en-IN', {
+        timeZone: TIME_ZONE,
+        hour12: false,
+    });
+    const subject = `World News Bhopal Fetch | ${now}`;
+    const siteUrl = escapeHtml(SITE_URL);
+    const storyRows = stories.map((story, index) => `
+      <tr>
+        <td style="padding:6px 12px;color:#6b7280">${index + 1}</td>
+        <td style="padding:6px 12px">${escapeHtml(story.title)}</td>
+        <td style="padding:6px 12px;color:#6b7280">${escapeHtml(story.source)}</td>
+        <td style="padding:6px 12px;color:#6b7280">${escapeHtml(story.category)}</td>
+        <td style="padding:6px 12px"><a href="${siteUrl}/news/${encodeURIComponent(story.slug)}">${siteUrl}/news/${escapeHtml(story.slug)}</a></td>
+      </tr>`).join('');
+    const status = error
+        ? `Failed: ${escapeHtml(error instanceof Error ? error.message : String(error))}`
+        : 'Success';
+    const html = `
+<div style="font-family:sans-serif;max-width:900px;color:#111">
+  <h2 style="color:#1d4ed8;margin-bottom:4px">World News Bhopal Import</h2>
+  <p style="color:#6b7280;margin-top:0">${escapeHtml(now)} IST</p>
+  <p><strong>Status:</strong> ${status}</p>
+  <p><strong>New articles:</strong> ${Number(imported) || 0}
+     &nbsp; <strong>Duplicates:</strong> ${Number(duplicates) || 0}
+     &nbsp; <strong>Existing articles cleaned:</strong> ${Number(cleaned) || 0}</p>
+  ${stories.length ? `
+  <table border="1" cellspacing="0" style="border-collapse:collapse;font-size:13px;width:100%;border-color:#e5e7eb">
+    <thead><tr style="background:#f8fafc">
+      <th style="padding:6px 12px;text-align:left">#</th>
+      <th style="padding:6px 12px;text-align:left">Title</th>
+      <th style="padding:6px 12px;text-align:left">Source</th>
+      <th style="padding:6px 12px;text-align:left">Category</th>
+      <th style="padding:6px 12px;text-align:left">Article</th>
+    </tr></thead>
+    <tbody>${storyRows}</tbody>
+  </table>` : '<p>No new stories imported.</p>'}
+</div>`;
+
+    try {
+        const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                from: 'World News Bhopal <onboarding@resend.dev>',
+                to: ['mahmedk13@gmail.com'],
+                subject,
+                html,
+            }),
+            signal: AbortSignal.timeout(10000),
+        });
+        if (!response.ok) {
+            console.warn(`World News email report failed: HTTP ${response.status}.`);
+            return;
+        }
+        console.log('World News email report sent to mahmedk13@gmail.com.');
+    } catch (sendError) {
+        console.warn(`World News email report request failed: ${String(sendError)}`);
+    }
+}
+
 async function main() {
     const apiKey = process.env.WORLDNEWS_API_KEY;
     if (!apiKey) throw new Error('WORLDNEWS_API_KEY is not set; add it as a GitHub Actions secret.');
     if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not set.');
 
     const window = getIstDayWindow();
-    console.log(`Fetching up to ${RESULT_LIMIT} Hindi Bhopal stories for ${window.dateKey} (Asia/Kolkata).`);
+    console.log(`Fetching up to ${RESULT_LIMIT} Hindi Bhopal stories for ${window.previousDateKey} through ${window.dateKey} (Asia/Kolkata).`);
     const items = await fetchWorldNews(apiKey, window);
     const candidates = buildCandidates(items, window.dateKey);
-    console.log(`API results: ${items.length}; same-day import candidates: ${candidates.length}.`);
+    console.log(`API results: ${items.length}; today/yesterday import candidates: ${candidates.length}.`);
 
     const result = await importCandidates(candidates);
     console.log(`World News import complete: ${result.imported} imported, ${result.duplicates} duplicates, ${result.cleaned} existing articles cleaned.`);
+    await sendReport({ ...result, error: null });
 }
 
 if (require.main === module) {
     main().catch(async error => {
         console.error(`World News import failed: ${error.message}`);
         if (mongoose.connection.readyState !== 0) await mongoose.disconnect().catch(() => {});
+        await sendReport({ imported: 0, duplicates: 0, cleaned: 0, stories: [], error });
         process.exitCode = 1;
     });
 }
@@ -506,8 +609,10 @@ module.exports = {
     fetchWithRetry,
     getIstDayWindow,
     hasPageChrome,
+    isCurrentOrPreviousIstDay,
     isSameIstDay,
     normalizeHeading,
     parsePublishDate,
     repairNaiduniaArticles,
+    sendReport,
 };
