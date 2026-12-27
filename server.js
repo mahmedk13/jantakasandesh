@@ -895,10 +895,6 @@ const RSS_SOURCES = [
     { name: 'Dainik Bhaskar',    url: 'https://www.bhaskar.com/rss-feed/1061/',                            defaultCategory: 'desh',       fullContent: false },
     { name: 'Google News Hindi', url: 'https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi',                defaultCategory: 'desh',       fullContent: false },
     // Category-specific
-    { name: 'ABP Live Khel',     url: 'https://www.abplive.com/sports/feed',                              defaultCategory: 'khel',       fullContent: true  },
-    { name: 'BBC Hindi Khel',    url: 'https://feeds.bbci.co.uk/hindi/sport/rss.xml',                     defaultCategory: 'khel',       fullContent: false },
-    { name: 'ABP Live Film',     url: 'https://www.abplive.com/entertainment/feed',                       defaultCategory: 'manoranjan', fullContent: true  },
-    { name: 'ABP Live Vyapar',   url: 'https://www.abplive.com/business/feed',                            defaultCategory: 'vyapar',     fullContent: true  },
     { name: 'ABP Live Apradh',   url: 'https://www.abplive.com/crime/feed',                               defaultCategory: 'crime',      fullContent: true  },
     { name: 'BBC Hindi Videsh',  url: 'https://feeds.bbci.co.uk/hindi/world/rss.xml',                     defaultCategory: 'videsh',     fullContent: false },
     { name: 'ABP Live Rajniti',  url: 'https://www.abplive.com/politics/feed',                            defaultCategory: 'rajniti',    fullContent: true  },
@@ -1306,7 +1302,6 @@ async function fetchFromNewsDataAPI() {
     // Fetch Hindi + India news across key categories
     const requests = [
         { url: `https://newsdata.io/api/1/news?apikey=${apiKey}&language=hi&country=in&category=top,politics,crime`, label: 'top/politics/crime' },
-        { url: `https://newsdata.io/api/1/news?apikey=${apiKey}&language=hi&country=in&category=sports,entertainment,business`, label: 'sports/entertainment/business' },
         { url: `https://newsdata.io/api/1/news?apikey=${apiKey}&language=hi&country=in&category=world`, label: 'world' },
     ];
 
@@ -1403,7 +1398,6 @@ async function fetchFromGNewsAPI() {
     const requests = [
         { url: `https://gnews.io/api/v4/top-headlines?lang=hi&country=in&max=10&apikey=${apiKey}`, label: 'top-headlines' },
         { url: `https://gnews.io/api/v4/top-headlines?lang=hi&country=in&topic=politics&max=10&apikey=${apiKey}`, label: 'politics' },
-        { url: `https://gnews.io/api/v4/top-headlines?lang=hi&country=in&topic=sports&max=10&apikey=${apiKey}`, label: 'sports' },
     ];
 
     for (const req of requests) {
@@ -1442,9 +1436,7 @@ async function fetchFromGNewsAPI() {
                 if (plainBodyCharCount(content) < MIN_IMPORTED_BODY_CHARS) continue;
                 const full = isFullArticleContent(content);
 
-                const category = mapRssCategory([], item.title, req.label === 'politics' ? 'rajniti' :
-                    req.label === 'sports' ? 'khel' : req.label === 'entertainment' ? 'manoranjan' :
-                    req.label === 'business' ? 'vyapar' : req.label === 'world' ? 'videsh' : 'desh', content);
+                const category = mapRssCategory([], item.title, req.label === 'politics' ? 'rajniti' : 'desh', content);
 
                 const newsData = {
                     heading:       item.title.trim(),
