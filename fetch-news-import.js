@@ -58,6 +58,7 @@ const RSS_SOURCES = [
     { name: 'ABP Live MP-CG',    url: 'https://www.abplive.com/states/madhya-pradesh-chhattisgarh/feed',  defaultCategory: 'rajya',      fullContent: true  },
     { name: 'News18 Hindi MP',   url: 'https://hindi.news18.com/commonfeeds/v1/hin/rss/states/madhya-pradesh.xml', defaultCategory: 'rajya', fullContent: false },
     { name: 'Patrika Bhopal',    url: 'https://cms.patrika.com/googlefeed/blog/location/bhopal-news',     defaultCategory: 'bhopal',     fullContent: false },
+    { name: 'MP Breaking News', url: 'https://www.mpbreakingnews.in/feed', defaultCategory: 'rajya', fullContent: true },
 ];
 
 const BLOCKED_DOMAINS = ['khulasaonline.com'];
