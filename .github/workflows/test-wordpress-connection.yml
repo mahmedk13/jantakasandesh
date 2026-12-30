@@ -17,8 +17,8 @@ jobs:
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
         run: |
-          node <<'NODE'
-          (async () => {\n          const base = (process.env.WP_SITE_URL || '').replace(/\\/$/, '');
+          node --input-type=module <<'NODE'
+          const base = (process.env.WP_SITE_URL || '').replace(/\/$/, '');
           const username = process.env.WP_USERNAME || '';
           const password = process.env.WP_APP_PASSWORD || '';
 
@@ -33,8 +33,11 @@ jobs:
           });
 
           let data;
-          try { data = await response.json(); }
-          catch { throw new Error('WordPress returned a non-JSON response. Check the site URL and REST API availability. HTTP ' + response.status); }
+          try {
+            data = await response.json();
+          } catch {
+            throw new Error('WordPress returned a non-JSON response. Check the site URL and REST API availability. HTTP ' + response.status);
+          }
 
           if (!response.ok) {
             const message = data && data.message ? data.message : 'WordPress authentication request failed';
@@ -45,4 +48,4 @@ jobs:
           console.log('WordPress user: ' + (data.name || data.slug || 'Authenticated user'));
           console.log('User ID: ' + data.id);
           console.log('Roles: ' + (Array.isArray(data.roles) ? data.roles.join(', ') : 'not returned'));
-          })().catch(err => { console.error(err.message); process.exit(1); });\n          NODE
+          NODE
