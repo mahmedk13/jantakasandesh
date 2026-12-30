@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check public HTTPS and WordPress REST API
+      - name: Diagnose HTTPS and WordPress REST API
         env:
           WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
@@ -20,21 +20,22 @@ jobs:
         run: |
           set -euo pipefail
           BASE="${WP_SITE_URL%/}"
-
           if [[ -z "$BASE" || -z "$WP_USERNAME" || -z "$WP_APP_PASSWORD" ]]; then
             echo "::error::One or more required GitHub secrets are missing."
             exit 1
           fi
 
-          echo "Checking public HTTPS endpoint..."
-          curl --silent --show-error --fail --retry 3 --retry-all-errors --retry-delay 2 \
+          echo "DNS resolution:"
+          getent ahostsv4 voiceofkranti.com | head -n 5 || true
+
+          echo "HTTPS diagnostic using IPv4, HTTP/1.1 and TLS 1.2:"
+          curl -4 -v --http1.1 --tlsv1.2 --tls-max 1.2 \
             --connect-timeout 15 --max-time 30 \
             "$BASE/wp-json/" --output /dev/null
-          echo "Public HTTPS and REST API endpoint are reachable."
 
-          echo "Checking authenticated WordPress REST API..."
+          echo "Public HTTPS reachable. Checking authenticated WordPress REST API..."
           RESPONSE_FILE="$(mktemp)"
-          HTTP_CODE="$(curl --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 \
+          HTTP_CODE="$(curl -4 --silent --show-error --http1.1 --tlsv1.2 --tls-max 1.2 \
             --connect-timeout 15 --max-time 30 \
             --user "$WP_USERNAME:$WP_APP_PASSWORD" \
             --output "$RESPONSE_FILE" --write-out "%{http_code}" \
