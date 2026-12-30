@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Exchange credentials and test WordPress.com API
+      - name: Diagnose WordPress.com OAuth token exchange
         env:
           WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
@@ -22,18 +22,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ -z "$WP_SITE_URL" || -z "$WP_USERNAME" || -z "$WP_APP_PASSWORD" || -z "$WP_CLIENT_ID" || -z "$WP_CLIENT_SECRET" ]]; then
-            echo "::error::One or more required GitHub secrets are missing."
-            exit 1
-          fi
+          for NAME in WP_SITE_URL WP_USERNAME WP_APP_PASSWORD WP_CLIENT_ID WP_CLIENT_SECRET; do
+            if [[ -z "${!NAME:-}" ]]; then
+              echo "::error::$NAME is missing."
+              exit 1
+            fi
+          done
 
-          echo "Checking public WordPress.com REST API..."
-          PUBLIC_CODE="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --connect-timeout 10 --max-time 30 "https://public-api.wordpress.com/rest/v1.1/")"
-          echo "Public API HTTP status: $PUBLIC_CODE"
-
-          echo
-          echo "Exchanging WordPress.com credentials for an access token..."
-          TOKEN_RESPONSE="$(curl --silent --show-error --fail-with-body --connect-timeout 10 --max-time 30 \
+          echo "Requesting WordPress.com OAuth token (credentials will not be printed)..."
+          TOKEN_HTTP="$(curl --silent --show-error --output /tmp/wp-token.json --write-out "%{http_code}" \
+            --connect-timeout 10 --max-time 30 \
             --request POST "https://public-api.wordpress.com/oauth2/token" \
             --data-urlencode "client_id=$WP_CLIENT_ID" \
             --data-urlencode "client_secret=$WP_CLIENT_SECRET" \
@@ -41,31 +39,35 @@ jobs:
             --data-urlencode "username=$WP_USERNAME" \
             --data-urlencode "password=$WP_APP_PASSWORD")"
 
-          ACCESS_TOKEN="$(printf '%s' "$TOKEN_RESPONSE" | jq -r '.access_token // empty')"
-          if [[ -z "$ACCESS_TOKEN" ]]; then
-            echo "::error::WordPress.com did not return an access token. Check the application credentials, username, and Application Password. Response details follow:"
-            printf '%s' "$TOKEN_RESPONSE" | jq 'del(.access_token, .refresh_token)' || true
+          echo "OAuth token endpoint HTTP status: $TOKEN_HTTP"
+          if [[ "$TOKEN_HTTP" != "200" ]]; then
+            echo "WordPress.com error response (sensitive token fields redacted):"
+            jq 'del(.access_token, .refresh_token, .token)' /tmp/wp-token.json 2>/dev/null || cat /tmp/wp-token.json
+            echo "::error::Token exchange failed. Use the error code/message above to identify which credential or app setting needs correction."
             exit 1
           fi
 
-          echo "Access token received (value hidden)."
-          echo
-          echo "Testing authenticated WordPress.com account endpoint..."
-          AUTH_CODE="$(curl --silent --show-error --output /tmp/wp-me.json --write-out "%{http_code}" \
+          ACCESS_TOKEN="$(jq -r '.access_token // empty' /tmp/wp-token.json)"
+          if [[ -z "$ACCESS_TOKEN" ]]; then
+            echo "::error::HTTP 200 response did not contain an access token."
+            jq 'del(.access_token, .refresh_token, .token)' /tmp/wp-token.json || true
+            exit 1
+          fi
+
+          echo "OAuth token received. Testing authenticated account endpoint..."
+          AUTH_HTTP="$(curl --silent --show-error --output /tmp/wp-me.json --write-out "%{http_code}" \
             --connect-timeout 10 --max-time 30 \
             --header "Authorization: Bearer $ACCESS_TOKEN" \
             "https://public-api.wordpress.com/rest/v1.1/me")"
-          unset ACCESS_TOKEN TOKEN_RESPONSE
+          unset ACCESS_TOKEN
+          rm -f /tmp/wp-token.json
 
-          echo "Authenticated account HTTP status: $AUTH_CODE"
-          if [[ "$AUTH_CODE" != "200" ]]; then
-            echo "::error::Access token was obtained, but the authenticated account request failed. Response:"
+          echo "Authenticated account HTTP status: $AUTH_HTTP"
+          if [[ "$AUTH_HTTP" != "200" ]]; then
             jq 'del(.token, .access_token)' /tmp/wp-me.json 2>/dev/null || cat /tmp/wp-me.json
+            echo "::error::Token was issued but account verification failed."
             exit 1
           fi
 
-          echo "Authenticated WordPress.com account:"
           jq '{username: .username, display_name: .display_name, ID: .ID}' /tmp/wp-me.json
-
-          echo
-          echo "SUCCESS: GitHub Actions obtained a WordPress.com access token and authenticated successfully."
+          echo "SUCCESS: WordPress.com OAuth authentication passed."
