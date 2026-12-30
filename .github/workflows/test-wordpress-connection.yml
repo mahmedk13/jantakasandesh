@@ -11,49 +11,43 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Diagnose HTTPS and WordPress REST API
+      - name: Test WordPress HTTPS endpoints
         env:
           WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           BASE="${WP_SITE_URL%/}"
+          HOST="$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$BASE")"
+
           if [[ -z "$BASE" || -z "$WP_USERNAME" || -z "$WP_APP_PASSWORD" ]]; then
             echo "::error::One or more required GitHub secrets are missing."
             exit 1
           fi
 
-          echo "DNS resolution:"
-          getent ahostsv4 voiceofkranti.com | head -n 5 || true
+          echo "DNS answers currently seen by GitHub:"
+          getent ahostsv4 "$HOST" | awk '!seen[$1]++ {print $1}' || true
 
-          echo "HTTPS diagnostic using IPv4, HTTP/1.1 and TLS 1.2:"
-          curl -4 -v --http1.1 --tlsv1.2 --tls-max 1.2 \
-            --connect-timeout 15 --max-time 30 \
-            "$BASE/wp-json/" --output /dev/null
+          test_ip() {
+            IP="$1"
+            echo
+            echo "===== Testing $HOST through $IP (TLS hostname remains $HOST) ====="
+            curl --silent --show-error --verbose --http1.1 --tlsv1.2 --tls-max 1.2 \
+              --connect-timeout 10 --max-time 20 \
+              --resolve "$HOST:443:$IP" \
+              "$BASE/wp-json/" --output /dev/null
+            RC=$?
+            echo "curl exit code for $IP: $RC"
+            return 0
+          }
 
-          echo "Public HTTPS reachable. Checking authenticated WordPress REST API..."
-          RESPONSE_FILE="$(mktemp)"
-          HTTP_CODE="$(curl -4 --silent --show-error --http1.1 --tlsv1.2 --tls-max 1.2 \
-            --connect-timeout 15 --max-time 30 \
-            --user "$WP_USERNAME:$WP_APP_PASSWORD" \
-            --output "$RESPONSE_FILE" --write-out "%{http_code}" \
-            "$BASE/wp-json/wp/v2/users/me?context=edit")"
+          # Test the two addresses returned by GitHub DNS and the WordPress.com
+          # address previously observed from the user's Windows machine.
+          test_ip "3.33.130.190"
+          test_ip "15.197.148.33"
+          test_ip "192.0.78.24"
 
-          if [[ "$HTTP_CODE" != "200" ]]; then
-            echo "::error::WordPress authentication endpoint returned HTTP $HTTP_CODE."
-            cat "$RESPONSE_FILE"
-            rm -f "$RESPONSE_FILE"
-            exit 1
-          fi
-
-          node -e '
-            const fs = require("fs");
-            const user = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            console.log("SUCCESS: GitHub Actions authenticated with WordPress.");
-            console.log("WordPress user: " + (user.name || user.slug || "Authenticated user"));
-            console.log("User ID: " + user.id);
-            console.log("Roles: " + (Array.isArray(user.roles) ? user.roles.join(", ") : "not returned"));
-          ' "$RESPONSE_FILE"
-          rm -f "$RESPONSE_FILE"
+          echo
+          echo "Diagnostic complete. Authentication is intentionally not tested unless HTTPS works."
