@@ -30,9 +30,13 @@ async function main() {
   if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is missing.');
   await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 15000 });
   try {
-    const article = await News.findOne({ brand: 'vok', heading: { $exists: true, $ne: '' }, content: { $exists: true, $ne: '' } })
-      .sort({ date: -1 }).lean();
-    if (!article) throw new Error('No eligible Voice of Kranti article found in MongoDB.');
+    const article = await News.findOne({
+      brand: 'vok',
+      $or: [{ isImportant: true }, { isPermanent: true }],
+      heading: { $exists: true, $ne: '' },
+      content: { $exists: true, $ne: '' },
+    }).sort({ isPermanent: -1, isImportant: -1, date: -1 }).lean();
+    if (!article) throw new Error('No Voice of Kranti article flagged isImportant or isPermanent was found in MongoDB.');
 
     const token = await getAccessToken();
     const slug = article.slug || String(article._id);
