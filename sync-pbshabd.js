@@ -5,10 +5,9 @@ require('dotenv').config();
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 
-const mongoose   = require('mongoose');
-const ImageKit   = require('imagekit');
-const sharp      = require('sharp');
-const { News, generateSlug } = require('./models/News');
+const sharp = require('sharp');
+const { generateSlug } = require('./models/News');
+const { getAccessToken, findPostBySlug, createPost, uploadMediaBuffer } = require('./lib/wordpress');
 
 const SITE_URL = (process.env.SITE_URL || 'https://voiceofkranti.com').replace(/\/$/, '');
 
@@ -223,34 +222,8 @@ async function getImageUrl(cookies, mediaId, ext, type = 'IMAGE') {
     return r.ok ? (await r.text()).trim() : null;
 }
 
-async function uploadToImageKit(imageUrl) {
-    // PB SHABD's own S3 URLs are AWS-signed and expire in ~1h (X-Amz-Expires=3600) — never
-    // return the raw imageUrl as a fallback, it would go dead shortly after import.
-    if (!imageUrl) return null;
-    if (!process.env.IMAGEKIT_PRIVATE_KEY) {
-        console.warn('⚠️ IMAGEKIT_PRIVATE_KEY not set — skipping photo (PB SHABD S3 URLs expire in ~1h, not safe to store directly)');
-        return null;
-    }
-    try {
-        const res = await fetch(imageUrl, { signal: AbortSignal.timeout(8000) });
-        if (!res.ok || !res.headers.get('content-type')?.startsWith('image')) return null;
-        const buffer = Buffer.from(await res.arrayBuffer());
-        // Recompress before upload — cuts storage footprint with no visible quality loss
-        const compressed = await sharp(buffer)
-            .rotate()
-            .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
-            .jpeg({ quality: 85, mozjpeg: true })
-            .toBuffer()
-            .catch(() => buffer);
-        const imagekit = new ImageKit({
-            publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
-            privateKey: process.env.IMAGEKIT_PRIVATE_KEY,
-            urlEndpoint: process.env.IMAGEKIT_URL_ENDPOINT,
-        });
-        const result = await imagekit.upload({ file: compressed, fileName: `pbshabd-${Date.now()}.jpg`, folder: 'news', useUniqueFileName: true });
-        return result.url;
-    } catch { return null; }
-}
+
+function escapeHtml(value) { return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }
 
 function stripHtml(html) {
     return (html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
@@ -333,7 +306,7 @@ async function sendReport({ imported, skipped, stories, error }) {
     <tr>
       <td style="padding:6px 12px;color:#6b7280">${i + 1}</td>
       <td style="padding:6px 12px">${s.title}</td>
-      <td style="padding:6px 12px"><a href="${SITE_URL}/news/${s.slug}" style="color:#1d4ed8">${SITE_URL}/news/${s.slug}</a></td>
+      <td style="padding:6px 12px"><a href="${s.url || (SITE_URL + '/' + s.slug + '/')}" style="color:#1d4ed8">${SITE_URL}/news/${s.slug}</a></td>
     </tr>`).join('');
 
     const html = `
@@ -368,19 +341,17 @@ async function sendReport({ imported, skipped, stories, error }) {
 async function main() {
     if (!process.env.PBSHABD_EMAIL || !process.env.PBSHABD_PASSWORD)
         throw new Error('PBSHABD_EMAIL / PBSHABD_PASSWORD not set');
-    if (!process.env.MONGODB_URI)
-        throw new Error('MONGODB_URI not set');
-
-    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-    console.log('✅ MongoDB connected');
+    console.log('🔑 Connecting to WordPress…');
+    const wpToken = await getAccessToken();
+    console.log('✅ WordPress authentication successful');
 
     console.log('🔐 Logging into PB SHABD…');
     const cookies = await login();
     console.log('✅ Logged in');
 
-    let totalImported = 0, totalSkipped = 0;
+    let totalImported = 0, totalSkipped = 0, totalImageFailures = 0;
     const seenStoryIds = new Set();
-    const importedStories = []; // { title, slug }
+    const importedStories = []; // { title, slug, url }
 
     // Build fetch plan: crime passes first, then per-state, then general
     const fetchPlan = [
@@ -436,7 +407,9 @@ async function main() {
             importable++;
 
             const rssLink = `${PBSHABD_BASE}/download?story_id=${story.story_id}`;
-            if (await News.findOne({ rssLink }).lean()) { dups++; continue; }
+            const baseSlug = generateSlug(story.title);
+            const existing = await findPostBySlug(wpToken, baseSlug);
+            if (existing && existing.ID) { dups++; console.log(`  ↪ Already on WordPress: ${baseSlug}`); continue; }
 
             // Skip articles older than 24 hours — old stories should have been picked up in earlier syncs
             const storyDate = parsePbDate(story.created_at_src) || parsePbDate(story.created_at);
@@ -459,49 +432,70 @@ async function main() {
                 dups++; continue;
             }
 
-            let photoUrls = [];
+            let uploadedMedia = [];
             if (!skipImages) {
                 const imgMediaList = (story.media || []).filter(m =>
                     m.type === 'IMAGE' && VALID_IMAGE_EXTS.has((m.extention || '').toUpperCase()));
                 for (const imgMedia of imgMediaList) {
-                    // getImageUrl has no internal timeout-safety net — guard it here too, same
-                    // reasoning as the fetchPage try/catch above.
                     const s3Url = await getImageUrl(cookies, imgMedia.media_id, imgMedia.extention).catch(() => null);
-                    const uploaded = s3Url ? await uploadToImageKit(s3Url) : null;
-                    if (uploaded) photoUrls.push(uploaded);
+                    if (!s3Url) { totalImageFailures++; continue; }
+                    try {
+                        const source = await fetch(s3Url, { signal: AbortSignal.timeout(20000) });
+                        if (!source.ok) throw new Error(`PB image download HTTP ${source.status}`);
+                        const type = source.headers.get('content-type') || 'image/jpeg';
+                        if (!type.startsWith('image/')) throw new Error('PB media URL did not return an image');
+                        const input = Buffer.from(await source.arrayBuffer());
+                        const compressed = await sharp(input).rotate()
+                            .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+                            .jpeg({ quality: 85, mozjpeg: true }).toBuffer().catch(() => input);
+                        const media = await uploadMediaBuffer(wpToken, compressed,
+                            `pbshabd-${story.story_id}-${imgMedia.media_id}.jpg`, 'image/jpeg');
+                        uploadedMedia.push(media);
+                    } catch (imageError) {
+                        totalImageFailures++;
+                        console.warn(`  ⚠️ Image failed for ${story.title.substring(0, 45)}: ${imageError.message}`);
+                    }
                 }
             }
 
             // No real photo found — skip rather than fall back to the generic placeholder,
             // now that PB SHABD volume is healthy enough to raise the quality bar.
-            if (!photoUrls.length) {
+            if (!uploadedMedia.length) {
                 console.log(`  ⏭ No photo: ${story.title.substring(0, 50)}`);
                 dups++; continue;
             }
 
             const category = categorize(story.title, story.state || '', content, sourceHint);
-            const base = generateSlug(story.title);
-            let slug = base, ctr = 1;
-            while (await News.findOne({ slug }).lean()) { ctr++; slug = `${base}-${ctr}`; }
-
-            await new News({
-                heading:    story.title,
-                content,
-                category,
-                state:      category === 'rajya' ? detectState(story.title, story.state || '', content) : null,
-                author:     'Maroof Ahmed Khan',
-                photos:     photoUrls,
-                rssSource:  'PB SHABD',
-                rssLink,
-                isOriginal: false,
-                headingNorm:(story.title || '').toLowerCase().replace(/\s+/g, ' ').trim(),
-                date:       parsePbDate(story.created_at_src) || parsePbDate(story.created_at) || new Date(),
+            const slug = baseSlug;
+            const categoryIds = {
+                crime: 1365, khel: 1368, manoranjan: 1369, vyapar: 1367,
+                rajniti: 1364, videsh: 1363, bhopal: 1360, desh: 1362, rajya: 1359,
+            };
+            const categoryId = categoryIds[category] || 1359;
+            const htmlContent = content.split(/\\n\\s*\\n/).map((paragraph) => {
+                const p = paragraph.trim();
+                if (!p) return '';
+                if (p.startsWith('## ')) return '<h2>' + escapeHtml(p.slice(3)) + '</h2>';
+                const safe = escapeHtml(p).replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>').replace(/\\n/g, '<br>');
+                return '<p>' + safe + '</p>';
+            }).filter(Boolean).join('\\n');
+            const imageHtml = uploadedMedia.map((media) =>
+                '<figure><img src="' + media.URL + '" alt="' + escapeHtml(story.title) + '"></figure>'
+            ).join('\\n');
+            const post = await createPost(wpToken, {
+                title: story.title,
+                content: imageHtml + '\\n' + htmlContent,
+                excerpt: story.description ? stripHtml(story.description).slice(0, 300) : '',
                 slug,
-            }).save();
+                status: 'publish',
+                categories: [categoryId],
+                date: parsePbDate(story.created_at_src) || parsePbDate(story.created_at) || new Date(),
+                featured_image: uploadedMedia[0].ID,
+            });
 
             totalImported++;
-            importedStories.push({ title: story.title, slug });
-            console.log(`  ✔ [${story.news_type}] ${story.title.substring(0, 60)}`);
+            importedStories.push({ title: story.title, slug: post.slug || slug, url: post.URL || post.url || '' });
+            console.log(`  ✔ [${story.news_type}] Published: ${story.title.substring(0, 60)} (WP #${post.ID}, images ${uploadedMedia.length})`);
           } catch (e) {
             console.warn(`  ⚠️ Skipping story (${(story.title || '').substring(0, 50)}): ${e.message}`);
           }
@@ -510,9 +504,8 @@ async function main() {
         if (importable > 0 && dups === importable) console.log(`  All importable stories already in DB for [${label}]`);
     }
 
-    console.log(`\n✅ Done: ${totalImported} imported, ${totalSkipped} already existed.`);
+    console.log(`\n✅ Done: ${totalImported} published to WordPress, ${totalSkipped} already existed, ${totalImageFailures} image failures.`);
     await sendReport({ imported: totalImported, skipped: totalSkipped, stories: importedStories, error: null });
-    await mongoose.disconnect();
 }
 
 main().catch(async err => {
