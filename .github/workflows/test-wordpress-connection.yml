@@ -11,41 +11,37 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Test WordPress HTTPS endpoints
+      - name: Test WordPress HTTPS and REST API authentication
         env:
           WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
           BASE="${WP_SITE_URL%/}"
-          HOST="$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$BASE")"
 
           if [[ -z "$BASE" || -z "$WP_USERNAME" || -z "$WP_APP_PASSWORD" ]]; then
             echo "::error::One or more required GitHub secrets are missing."
             exit 1
           fi
 
-          echo "DNS answers currently seen by GitHub:"
-          getent ahostsv4 "$HOST" | awk '!seen[$1]++ {print $1}' || true
-
-          test_ip() {
-            IP="$1"
-            echo
-            echo "===== Testing $HOST through $IP (TLS hostname remains $HOST) ====="
-            curl --silent --show-error --verbose --http1.1 --tlsv1.2 --tls-max 1.2 \
-              --connect-timeout 10 --max-time 20 \
-              --resolve "$HOST:443:$IP" \
-              "$BASE/wp-json/" --output /dev/null
-            RC=$?
-            echo "curl exit code for $IP: $RC"
-            return 0
-          }
-
-          # Test the two WordPress.com addresses currently returned by GitHub DNS.
-          test_ip "192.0.78.154"
-          test_ip "192.0.78.208"
+          echo "Checking public WordPress REST API..."
+          PUBLIC_CODE="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --connect-timeout 10 --max-time 30 "$BASE/wp-json/")"
+          echo "Public REST API HTTP status: $PUBLIC_CODE"
+          if [[ "$PUBLIC_CODE" != "200" ]]; then
+            echo "::error::Public WordPress REST API did not return HTTP 200."
+            exit 1
+          fi
 
           echo
-          echo "Diagnostic complete. Authentication is intentionally not tested unless HTTPS works."
+          echo "Checking WordPress REST API authentication..."
+          AUTH_CODE="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --connect-timeout 10 --max-time 30 --user "$WP_USERNAME:$WP_APP_PASSWORD" "$BASE/wp-json/wp/v2/users/me?context=edit")"
+          echo "Authenticated REST API HTTP status: $AUTH_CODE"
+          if [[ "$AUTH_CODE" != "200" ]]; then
+            echo "::error::WordPress authentication failed. Check the username, application password, and account permissions. Secret values were not printed."
+            exit 1
+          fi
+
+          echo
+          echo "SUCCESS: GitHub Actions reached WordPress and authenticated through the REST API."
