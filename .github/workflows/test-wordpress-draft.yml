@@ -1,0 +1,75 @@
+name: Test WordPress Draft Publishing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-test-draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Create a clearly labelled test draft
+        env:
+          WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          WP_CLIENT_ID: ${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET: ${{ secrets.WP_CLIENT_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for NAME in WP_SITE_URL WP_USERNAME WP_APP_PASSWORD WP_CLIENT_ID WP_CLIENT_SECRET; do
+            if [[ -z "${!NAME:-}" ]]; then
+              echo "::error::$NAME is missing."
+              exit 1
+            fi
+          done
+
+          TOKEN_HTTP="$(curl --silent --show-error --output /tmp/wp-token.json --write-out "%{http_code}" \
+            --connect-timeout 10 --max-time 30 \
+            --request POST "https://public-api.wordpress.com/oauth2/token" \
+            --data-urlencode "client_id=$WP_CLIENT_ID" \
+            --data-urlencode "client_secret=$WP_CLIENT_SECRET" \
+            --data-urlencode "grant_type=password" \
+            --data-urlencode "username=$WP_USERNAME" \
+            --data-urlencode "password=$WP_APP_PASSWORD")"
+
+          if [[ "$TOKEN_HTTP" != "200" ]]; then
+            jq 'del(.access_token, .refresh_token, .token)' /tmp/wp-token.json 2>/dev/null || true
+            echo "::error::WordPress.com token request failed (HTTP $TOKEN_HTTP)."
+            exit 1
+          fi
+
+          ACCESS_TOKEN="$(jq -r '.access_token // empty' /tmp/wp-token.json)"
+          rm -f /tmp/wp-token.json
+          if [[ -z "$ACCESS_TOKEN" ]]; then
+            echo "::error::WordPress.com did not return an access token."
+            exit 1
+          fi
+
+          SITE="$(printf '%s' "$WP_SITE_URL" | sed -E 's#^https?://##; s#/$##')"
+          echo "Creating a draft on $SITE (not publishing)..."
+          DRAFT_HTTP="$(curl --silent --show-error --output /tmp/wp-draft.json --write-out "%{http_code}" \
+            --connect-timeout 10 --max-time 30 \
+            --request POST "https://public-api.wordpress.com/rest/v1.1/sites/$SITE/posts/new" \
+            --header "Authorization: Bearer $ACCESS_TOKEN" \
+            --data-urlencode "title=WordPress API Integration Test — Do Not Publish" \
+            --data-urlencode "content=यह केवल GitHub Actions और WordPress.com के बीच API publishing connection की जांच के लिए बनाया गया परीक्षण ड्राफ्ट है। इसे प्रकाशित न करें।" \
+            --data-urlencode "status=draft" \
+            --data-urlencode "categories=1362")"
+          unset ACCESS_TOKEN
+
+          echo "WordPress draft endpoint HTTP status: $DRAFT_HTTP"
+          if [[ "$DRAFT_HTTP" != "200" ]]; then
+            jq 'del(.token, .access_token)' /tmp/wp-draft.json 2>/dev/null || cat /tmp/wp-draft.json
+            echo "::error::WordPress draft creation failed."
+            exit 1
+          fi
+
+          jq '{ID: .ID, title: .title, status: .status, URL: .URL}' /tmp/wp-draft.json
+          echo "SUCCESS: Test draft created. It was not published."
+          rm -f /tmp/wp-draft.json
