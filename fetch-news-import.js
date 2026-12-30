@@ -46,7 +46,7 @@ const RSS_SOURCES = [
     { name: 'ABP Live',          url: 'https://www.abplive.com/news/india/feed',                           defaultCategory: 'desh',       fullContent: true  },
     { name: 'Amar Ujala',        url: 'https://www.amarujala.com/rss/india-news.xml',                      defaultCategory: 'desh',       fullContent: false },
     { name: 'News18 Hindi',      url: 'https://hindi.news18.com/commonfeeds/v1/hin/rss/nation.xml',        defaultCategory: 'desh',       fullContent: false },
-    { name: 'Dainik Bhaskar',    url: 'https://www.bhaskar.com/rss-feed/1061/',                            defaultCategory: 'desh',       fullContent: false },
+    { name: 'Dainik Bhaskar',    url: 'https://www.bhaskar.com/rss-v1--category-1061.xml',                  defaultCategory: 'desh',       fullContent: false },
     { name: 'Google News Hindi', url: 'https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi',                defaultCategory: 'desh',       fullContent: false },
     { name: 'ABP Live Apradh',   url: 'https://www.abplive.com/crime/feed',                               defaultCategory: 'crime',      fullContent: true  },
     { name: 'BBC Hindi Videsh',  url: 'https://feeds.bbci.co.uk/hindi/world/rss.xml',                     defaultCategory: 'videsh',     fullContent: false },

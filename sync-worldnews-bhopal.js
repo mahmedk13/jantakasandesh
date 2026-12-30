@@ -296,17 +296,14 @@ async function fetchWithRetry(url, apiKey) {
     }
 }
 
-async function fetchWorldNews(apiKey, window) {
+async function fetchWorldNews(apiKey) {
     const url = new URL(API_URL);
     url.search = new URLSearchParams({
-        text: 'Bhopal',
-        'source-country': 'in',
+        text: 'Bhopal OR "Madhya Pradesh" OR crime OR murder',
         language: 'hi',
         sort: 'publish-time',
         'sort-direction': 'DESC',
         number: String(RESULT_LIMIT),
-        'earliest-publish-date': window.earliestPublishDate,
-        'latest-publish-date': window.latestPublishDate,
     });
 
     const response = await fetchWithRetry(url, apiKey);
@@ -583,8 +580,8 @@ async function main() {
     if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not set.');
 
     const window = getIstDayWindow();
-    console.log(`Fetching up to ${RESULT_LIMIT} Hindi Bhopal stories for ${window.previousDateKey} through ${window.dateKey} (Asia/Kolkata).`);
-    const items = await fetchWorldNews(apiKey, window);
+    console.log(`Fetching up to ${RESULT_LIMIT} Hindi stories matching Bhopal, Madhya Pradesh, crime, or murder (latest first).`);
+    const items = await fetchWorldNews(apiKey);
     const candidates = buildCandidates(items, window.dateKey);
     console.log(`API results: ${items.length}; today/yesterday import candidates: ${candidates.length}.`);
 
