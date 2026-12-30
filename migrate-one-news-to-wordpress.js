@@ -70,10 +70,10 @@ async function main() {
       slug,
       date: article.date || new Date(),
       categories: [categoryId],
-      status: 'draft',
+      status: 'publish',
       excerpt: String(article.content || '').replace(/[#*_\n]/g, ' ').slice(0, 250),
     });
-    console.log('SUCCESS: One MongoDB article copied to WordPress as a draft.');
+    console.log('SUCCESS: One eligible MongoDB article published to WordPress.');
     console.log(JSON.stringify({
       mongoId: String(article._id), wordpressId: post.ID, status: post.status,
       title: post.title, url: post.URL, categoryId,
