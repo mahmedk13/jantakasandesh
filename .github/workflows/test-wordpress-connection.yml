@@ -43,11 +43,9 @@ jobs:
             return 0
           }
 
-          # Test the two addresses returned by GitHub DNS and the WordPress.com
-          # address previously observed from the user's Windows machine.
-          test_ip "3.33.130.190"
-          test_ip "15.197.148.33"
-          test_ip "192.0.78.24"
+          # Test the two WordPress.com addresses currently returned by GitHub DNS.
+          test_ip "192.0.78.154"
+          test_ip "192.0.78.208"
 
           echo
           echo "Diagnostic complete. Authentication is intentionally not tested unless HTTPS works."
