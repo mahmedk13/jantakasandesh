@@ -492,7 +492,7 @@ async function main() {
             const htmlContent = htmlParts.join('\n');
             const post = await createPost(wpToken, {
                 title: story.title,
-                content: imageHtml + '\n' + htmlContent,
+                content: htmlContent,
                 excerpt: story.description ? stripHtml(story.description).slice(0, 300) : '',
                 slug,
                 status: 'publish',
