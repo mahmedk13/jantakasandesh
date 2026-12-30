@@ -1,0 +1,48 @@
+name: Test WordPress REST API Connection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-connection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check WordPress credentials and REST API
+        env:
+          WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+        run: |
+          node <<'NODE'
+          const base = (process.env.WP_SITE_URL || '').replace(/\\/$/, '');
+          const username = process.env.WP_USERNAME || '';
+          const password = process.env.WP_APP_PASSWORD || '';
+
+          if (!base || !username || !password) {
+            throw new Error('One or more required GitHub secrets are missing: WP_SITE_URL, WP_USERNAME, WP_APP_PASSWORD.');
+          }
+
+          const token = Buffer.from(username + ':' + password).toString('base64');
+          const response = await fetch(base + '/wp-json/wp/v2/users/me?context=edit', {
+            headers: { Authorization: 'Basic ' + token, Accept: 'application/json' },
+            signal: AbortSignal.timeout(20000)
+          });
+
+          let data;
+          try { data = await response.json(); }
+          catch { throw new Error('WordPress returned a non-JSON response. Check the site URL and REST API availability. HTTP ' + response.status); }
+
+          if (!response.ok) {
+            const message = data && data.message ? data.message : 'WordPress authentication request failed';
+            throw new Error('WordPress API returned HTTP ' + response.status + ': ' + message);
+          }
+
+          console.log('SUCCESS: GitHub Actions authenticated with the WordPress REST API.');
+          console.log('WordPress user: ' + (data.name || data.slug || 'Authenticated user'));
+          console.log('User ID: ' + data.id);
+          console.log('Roles: ' + (Array.isArray(data.roles) ? data.roles.join(', ') : 'not returned'));
+          NODE
