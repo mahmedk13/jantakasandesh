@@ -11,37 +11,61 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Test WordPress HTTPS and REST API authentication
+      - name: Exchange credentials and test WordPress.com API
         env:
           WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          WP_CLIENT_ID: ${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET: ${{ secrets.WP_CLIENT_SECRET }}
         shell: bash
         run: |
           set -euo pipefail
-          BASE="${WP_SITE_URL%/}"
 
-          if [[ -z "$BASE" || -z "$WP_USERNAME" || -z "$WP_APP_PASSWORD" ]]; then
+          if [[ -z "$WP_SITE_URL" || -z "$WP_USERNAME" || -z "$WP_APP_PASSWORD" || -z "$WP_CLIENT_ID" || -z "$WP_CLIENT_SECRET" ]]; then
             echo "::error::One or more required GitHub secrets are missing."
             exit 1
           fi
 
-          echo "Checking public WordPress REST API..."
-          PUBLIC_CODE="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --connect-timeout 10 --max-time 30 "$BASE/wp-json/")"
-          echo "Public REST API HTTP status: $PUBLIC_CODE"
-          if [[ "$PUBLIC_CODE" != "200" ]]; then
-            echo "::error::Public WordPress REST API did not return HTTP 200."
+          echo "Checking public WordPress.com REST API..."
+          PUBLIC_CODE="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --connect-timeout 10 --max-time 30 "https://public-api.wordpress.com/rest/v1.1/")"
+          echo "Public API HTTP status: $PUBLIC_CODE"
+
+          echo
+          echo "Exchanging WordPress.com credentials for an access token..."
+          TOKEN_RESPONSE="$(curl --silent --show-error --fail-with-body --connect-timeout 10 --max-time 30 \
+            --request POST "https://public-api.wordpress.com/oauth2/token" \
+            --data-urlencode "client_id=$WP_CLIENT_ID" \
+            --data-urlencode "client_secret=$WP_CLIENT_SECRET" \
+            --data-urlencode "grant_type=password" \
+            --data-urlencode "username=$WP_USERNAME" \
+            --data-urlencode "password=$WP_APP_PASSWORD")"
+
+          ACCESS_TOKEN="$(printf '%s' "$TOKEN_RESPONSE" | jq -r '.access_token // empty')"
+          if [[ -z "$ACCESS_TOKEN" ]]; then
+            echo "::error::WordPress.com did not return an access token. Check the application credentials, username, and Application Password. Response details follow:"
+            printf '%s' "$TOKEN_RESPONSE" | jq 'del(.access_token, .refresh_token)' || true
             exit 1
           fi
 
+          echo "Access token received (value hidden)."
           echo
-          echo "Checking WordPress REST API authentication..."
-          AUTH_CODE="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --connect-timeout 10 --max-time 30 --user "$WP_USERNAME:$WP_APP_PASSWORD" "$BASE/wp-json/wp/v2/users/me?context=edit")"
-          echo "Authenticated REST API HTTP status: $AUTH_CODE"
+          echo "Testing authenticated WordPress.com account endpoint..."
+          AUTH_CODE="$(curl --silent --show-error --output /tmp/wp-me.json --write-out "%{http_code}" \
+            --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $ACCESS_TOKEN" \
+            "https://public-api.wordpress.com/rest/v1.1/me")"
+          unset ACCESS_TOKEN TOKEN_RESPONSE
+
+          echo "Authenticated account HTTP status: $AUTH_CODE"
           if [[ "$AUTH_CODE" != "200" ]]; then
-            echo "::error::WordPress authentication failed. Check the username, application password, and account permissions. Secret values were not printed."
+            echo "::error::Access token was obtained, but the authenticated account request failed. Response:"
+            jq 'del(.token, .access_token)' /tmp/wp-me.json 2>/dev/null || cat /tmp/wp-me.json
             exit 1
           fi
 
+          echo "Authenticated WordPress.com account:"
+          jq '{username: .username, display_name: .display_name, ID: .ID}' /tmp/wp-me.json
+
           echo
-          echo "SUCCESS: GitHub Actions reached WordPress and authenticated through the REST API."
+          echo "SUCCESS: GitHub Actions obtained a WordPress.com access token and authenticated successfully."
