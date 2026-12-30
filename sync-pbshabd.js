@@ -472,16 +472,24 @@ async function main() {
                 rajniti: 1364, videsh: 1363, bhopal: 1360, desh: 1362, rajya: 1359,
             };
             const categoryId = categoryIds[category] || 1359;
-            const htmlContent = content.split(/\n\s*\n/).map((paragraph) => {
-                const p = paragraph.trim();
-                if (!p) return '';
-                if (p.startsWith('## ')) return '<h2>' + escapeHtml(p.slice(3)) + '</h2>';
-                const safe = escapeHtml(p).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>');
+            // Keep the first uploaded photo as the WordPress featured image only.
+            // Remaining photos stay in the article body, between readable paragraphs.
+            const paragraphs = content
+                .replace(/\r/g, '')
+                .split(/\n+|<br\s*\/?\s*>/i)
+                .map((part) => part.trim())
+                .filter(Boolean);
+            const htmlParts = paragraphs.map((part) => {
+                if (part.startsWith('## ')) return '<h2>' + escapeHtml(part.slice(3)) + '</h2>';
+                const safe = escapeHtml(part).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
                 return '<p>' + safe + '</p>';
-            }).filter(Boolean).join('\n');
-            const imageHtml = uploadedMedia.map((media) =>
-                '<figure><img src="' + media.URL + '" alt="' + escapeHtml(story.title) + '"></figure>'
-            ).join('\n');
+            });
+            const bodyImages = uploadedMedia.slice(1).map((media) =>
+                '<figure class="vk-inline-image"><img src="' + media.URL + '" alt="' + escapeHtml(story.title) + '"></figure>'
+            );
+            // Distribute additional photos after the opening paragraph, rather than stacking them at the top.
+            if (bodyImages.length) htmlParts.splice(1, 0, ...bodyImages);
+            const htmlContent = htmlParts.join('\n');
             const post = await createPost(wpToken, {
                 title: story.title,
                 content: imageHtml + '\n' + htmlContent,
