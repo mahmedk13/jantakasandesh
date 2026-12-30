@@ -48,16 +48,21 @@ async function migrateArticle(token, article, stats) {
 
   const photos = [...new Set((Array.isArray(article.photos) ? article.photos : []).filter(Boolean))];
   const uploaded = [];
+  let articleImageFailures = 0;
   for (let i = 0; i < photos.length; i++) {
     try {
       const media = await uploadMedia(token, photos[i], safeFilename(photos[i], i));
       uploaded.push(media);
     } catch (error) {
       stats.imageFailures++;
+      articleImageFailures++;
       console.error('IMAGE_UPLOAD_FAILED', JSON.stringify({
-        mongoId: String(article._id), imageIndex: i + 1, message: error.message,
+        mongoId: String(article._id), imageIndex: i + 1, sourceHost: (() => {
+          try { return new URL(photos[i]).hostname; } catch { return 'invalid-url'; }
+        })(), message: error.message,
       }));
-      throw new Error('Image upload failed for MongoDB article ' + article._id + '; article was not published.');
+      // An unavailable source image must not block publication of valid article text.
+      // Continue attempting the remaining images and publish with the images that succeeded.
     }
   }
 
@@ -90,9 +95,11 @@ async function migrateArticle(token, article, stats) {
   });
   stats.published++;
   stats.imagesUploaded += uploaded.length;
+  if (articleImageFailures > 0) stats.publishedWithImageErrors++;
   console.log('PUBLISHED', JSON.stringify({
     mongoId: String(article._id), wordpressId: post.ID, status: post.status,
-    title: article.heading, url: post.URL, imagesUploaded: uploaded.length, categoryId,
+    title: article.heading, url: post.URL, imagesUploaded: uploaded.length,
+    imageFailures: articleImageFailures, categoryId,
   }));
 }
 
@@ -109,7 +116,7 @@ async function main() {
     };
     const total = await News.countDocuments(query);
     console.log('ELIGIBLE_ARTICLES', total);
-    const stats = { published: 0, skipped: 0, failed: 0, imagesUploaded: 0, imageFailures: 0 };
+    const stats = { published: 0, publishedWithImageErrors: 0, skipped: 0, failed: 0, imagesUploaded: 0, imageFailures: 0 };
     const cursor = News.find(query).sort({ date: 1, _id: 1 }).lean().cursor();
     for await (const article of cursor) {
       try {
