@@ -11,41 +11,48 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check WordPress credentials and REST API
+      - name: Check public HTTPS and WordPress REST API
         env:
           WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+        shell: bash
         run: |
-          node --input-type=module <<'NODE'
-          const base = (process.env.WP_SITE_URL || '').replace(/\/$/, '');
-          const username = process.env.WP_USERNAME || '';
-          const password = process.env.WP_APP_PASSWORD || '';
+          set -euo pipefail
+          BASE="${WP_SITE_URL%/}"
 
-          if (!base || !username || !password) {
-            throw new Error('One or more required GitHub secrets are missing: WP_SITE_URL, WP_USERNAME, WP_APP_PASSWORD.');
-          }
+          if [[ -z "$BASE" || -z "$WP_USERNAME" || -z "$WP_APP_PASSWORD" ]]; then
+            echo "::error::One or more required GitHub secrets are missing."
+            exit 1
+          fi
 
-          const token = Buffer.from(username + ':' + password).toString('base64');
-          const response = await fetch(base + '/wp-json/wp/v2/users/me?context=edit', {
-            headers: { Authorization: 'Basic ' + token, Accept: 'application/json' },
-            signal: AbortSignal.timeout(20000)
-          });
+          echo "Checking public HTTPS endpoint..."
+          curl --silent --show-error --fail --retry 3 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 15 --max-time 30 \
+            "$BASE/wp-json/" --output /dev/null
+          echo "Public HTTPS and REST API endpoint are reachable."
 
-          let data;
-          try {
-            data = await response.json();
-          } catch {
-            throw new Error('WordPress returned a non-JSON response. Check the site URL and REST API availability. HTTP ' + response.status);
-          }
+          echo "Checking authenticated WordPress REST API..."
+          RESPONSE_FILE="$(mktemp)"
+          HTTP_CODE="$(curl --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 15 --max-time 30 \
+            --user "$WP_USERNAME:$WP_APP_PASSWORD" \
+            --output "$RESPONSE_FILE" --write-out "%{http_code}" \
+            "$BASE/wp-json/wp/v2/users/me?context=edit")"
 
-          if (!response.ok) {
-            const message = data && data.message ? data.message : 'WordPress authentication request failed';
-            throw new Error('WordPress API returned HTTP ' + response.status + ': ' + message);
-          }
+          if [[ "$HTTP_CODE" != "200" ]]; then
+            echo "::error::WordPress authentication endpoint returned HTTP $HTTP_CODE."
+            cat "$RESPONSE_FILE"
+            rm -f "$RESPONSE_FILE"
+            exit 1
+          fi
 
-          console.log('SUCCESS: GitHub Actions authenticated with the WordPress REST API.');
-          console.log('WordPress user: ' + (data.name || data.slug || 'Authenticated user'));
-          console.log('User ID: ' + data.id);
-          console.log('Roles: ' + (Array.isArray(data.roles) ? data.roles.join(', ') : 'not returned'));
-          NODE
+          node -e '
+            const fs = require("fs");
+            const user = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            console.log("SUCCESS: GitHub Actions authenticated with WordPress.");
+            console.log("WordPress user: " + (user.name || user.slug || "Authenticated user"));
+            console.log("User ID: " + user.id);
+            console.log("Roles: " + (Array.isArray(user.roles) ? user.roles.join(", ") : "not returned"));
+          ' "$RESPONSE_FILE"
+          rm -f "$RESPONSE_FILE"
