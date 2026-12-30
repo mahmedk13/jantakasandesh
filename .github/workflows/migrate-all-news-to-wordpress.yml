@@ -1,0 +1,33 @@
+name: Full MongoDB to WordPress Migration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-mongodb-wordpress-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate-all:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Migrate important and permanent Voice of Kranti articles
+        run: node migrate-all-news-to-wordpress.js
+        env:
+          MONGODB_URI: \${{ secrets.MONGODB_URI }}
+          WP_SITE_URL: \${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: \${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: \${{ secrets.WP_APP_PASSWORD }}
+          WP_CLIENT_ID: \${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET: \${{ secrets.WP_CLIENT_SECRET }}
