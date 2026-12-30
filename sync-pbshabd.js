@@ -472,19 +472,19 @@ async function main() {
                 rajniti: 1364, videsh: 1363, bhopal: 1360, desh: 1362, rajya: 1359,
             };
             const categoryId = categoryIds[category] || 1359;
-            const htmlContent = content.split(/\\n\\s*\\n/).map((paragraph) => {
+            const htmlContent = content.split(/\n\s*\n/).map((paragraph) => {
                 const p = paragraph.trim();
                 if (!p) return '';
                 if (p.startsWith('## ')) return '<h2>' + escapeHtml(p.slice(3)) + '</h2>';
-                const safe = escapeHtml(p).replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>').replace(/\\n/g, '<br>');
+                const safe = escapeHtml(p).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>');
                 return '<p>' + safe + '</p>';
-            }).filter(Boolean).join('\\n');
+            }).filter(Boolean).join('\n');
             const imageHtml = uploadedMedia.map((media) =>
                 '<figure><img src="' + media.URL + '" alt="' + escapeHtml(story.title) + '"></figure>'
-            ).join('\\n');
+            ).join('\n');
             const post = await createPost(wpToken, {
                 title: story.title,
-                content: imageHtml + '\\n' + htmlContent,
+                content: imageHtml + '\n' + htmlContent,
                 excerpt: story.description ? stripHtml(story.description).slice(0, 300) : '',
                 slug,
                 status: 'publish',
