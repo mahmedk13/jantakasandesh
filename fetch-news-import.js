@@ -10,6 +10,7 @@ const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 
 const RSSParser = require('rss-parser');
+const rssParser = new RSSParser();
 const { getAccessToken, findPostBySlug, createPost, uploadMedia } = require('./lib/wordpress');
 const { generateSlug } = require('./models/News');
 let wpToken = null;
