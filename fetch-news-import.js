@@ -276,8 +276,17 @@ function sanitizeRichHtml(raw = '') {
 
 function paragraphizeLegacyImportedText(content = '') {
     if (typeof content !== 'string') return '';
-    if (/<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\b/i.test(content)) {
-        return sanitizeRichHtml(content);
+    // Some feeds deliver HTML as escaped text (&lt;p&gt;). Decode once before
+    // detecting markup so it is sanitized and rendered as HTML, not wrapped
+    // inside a paragraph as visible tag characters.
+    const decoded = content
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/&amp;/gi, '&');
+    if (/<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\b/i.test(decoded)) {
+        return sanitizeRichHtml(decoded);
     }
     const cleaned = cleanHtml(content).trim();
     if (!cleaned) return '';
