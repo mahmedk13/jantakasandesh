@@ -230,7 +230,7 @@ function categoryFor(title, content) {
     const has = terms => terms.some(term => text.includes(term));
 
     // Specific editorial subjects take priority over geography.
-    if (has(['हत्या', 'हत्याकांड', 'मर्डर', 'दुष्कर्म', 'बलात्कार', 'अपहरण', 'लूट', 'डकैती', 'चोरी', 'फायरिंग', 'गोलीबारी', 'आत्महत्या', 'rape', 'murder', 'robbery', 'theft', 'kidnap', 'assault', 'crime'])) return 'crime';
+    if (has(['हत्या', 'हत्याकांड', 'मर्डर', 'दुष्कर्म', 'बलात्कार', 'अपहरण', 'लूट', 'डकैती', 'चोरी', 'फायरिंग', 'गोलीबारी', 'आत्महत्या', 'ठगी', 'धोखाधड़ी', 'साइबर अपराध', 'साइबर ठगी', 'फरार कैदी', 'नशे का कारोबार', 'rape', 'murder', 'robbery', 'theft', 'kidnap', 'assault', 'fraud', 'cyber crime', 'crime'])) return 'crime';
     if (has(['चुनाव', 'विधानसभा', 'लोकसभा', 'कांग्रेस', 'भाजपा', 'सरकार गठन', 'मंत्री', 'मुख्यमंत्री', 'उपमुख्यमंत्री', 'राजनीति', 'राजनैतिक', 'राजनीतिक', 'सांसद', 'विधायक', 'politics', 'election', 'minister', 'chief minister'])) return 'rajniti';
     if (has(['क्रिकेट', 'फुटबॉल', 'हॉकी', 'खेल', 'खिलाड़ी', 'मैच', 'टूर्नामेंट', 'आईपीएल', 'world cup', 'cricket', 'football', 'sports'])) return 'khel';
     if (has(['फिल्म', 'अभिनेता', 'अभिनेत्री', 'बॉलीवुड', 'हॉलीवुड', 'टीवी शो', 'मनोरंजन', 'वेब सीरीज', 'सिनेमा', 'movie', 'actor', 'actress', 'entertainment'])) return 'manoranjan';
