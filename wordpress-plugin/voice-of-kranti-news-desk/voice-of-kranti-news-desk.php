@@ -20,7 +20,7 @@ final class VOK_News_Desk {
         add_action('admin_menu', [__CLASS__, 'admin_menu']);
         add_action('admin_notices', [__CLASS__, 'publishing_notice']);
         add_action('wp_head', [__CLASS__, 'render_head_metadata'], 1);
-        add_filter('rest_post_register_meta_fields', [__CLASS__, 'register_rest_meta']);
+        add_action('init', [__CLASS__, 'register_rest_meta']);
     }
 
     public static function admin_menu() {
@@ -121,8 +121,7 @@ final class VOK_News_Desk {
         }
     }
 
-    public static function register_rest_meta_fields($post_type) {
-        if ($post_type !== 'post') return;
+    public static function register_rest_meta() {
         foreach (array_keys(self::fields()) as $key) {
             register_post_meta('post', self::META . $key, [
                 'single' => true,
@@ -193,6 +192,7 @@ final class VOK_News_Desk {
             'author' => ['@type' => 'Person', 'name' => $author_name, 'url' => get_author_posts_url($author_id)],
             'publisher' => ['@type' => 'Organization', 'name' => get_bloginfo('name')],
             'description' => $description,
+            'articleBody' => wp_trim_words(wp_strip_all_tags(strip_shortcodes(get_post_field('post_content', $post_id))), 500, ''),
             'inLanguage' => get_bloginfo('language'),
         ];
         if ($image) $schema['image'] = [$image];
