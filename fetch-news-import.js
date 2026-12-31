@@ -331,8 +331,6 @@ function paragraphizeLegacyImportedText(content = '') {
     }
     return cleaned;
 }
-
-const plain = String(article.content || '').replace(/\r/g, '');
  const html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\b/i.test(plain)
   ? sanitizeRichHtml(plain)
   : plain.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean)
