@@ -331,22 +331,7 @@ function paragraphizeLegacyImportedText(content = '') {
     }
     return cleaned;
 }
- const html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\b/i.test(plain)
-  ? sanitizeRichHtml(plain)
-  : plain.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean)
-    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\n');
- const sourceUrl = /^https?:\/\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
- const sourceName = String(article.rssSource || 'मूल स्रोत').trim();
- const attribution = sourceUrl
-  ? '<p class="source-attribution"><strong>स्रोत:</strong> <a href="' + escapeHtml(sourceUrl) + '" target="_blank" rel="noopener noreferrer nofollow">' + escapeHtml(sourceName) + '</a></p>'
-  : '';
- const post = await createPost(wpToken, {
-  title: article.heading, content: html + (attribution ? '\\n' + attribution : ''), excerpt: cleanHtml(plain).slice(0, 280), slug, status: 'publish',
-  categories: [CATEGORY_IDS[article.category] || CATEGORY_IDS.desh],
-  date: article.date || new Date(), ...(featuredImage ? { featured_image: featuredImage } : {}),
- });
- return { title: article.heading, slug: post.slug || slug, source: article.rssSource, url: post.URL || post.url || '' };
-}
+
 function escapeHtml(v) {
  return String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
