@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 require('dotenv').config();
 
-const mongoose = require('mongoose');
 const ImageKit = require('imagekit');
 const sharp = require('sharp');
-const { News, generateSlug } = require('./models/News');
+const { generateSlug } = require('./models/News');
+const wordpress = require('./lib/wordpress');
 
 const API_URL = 'https://api.worldnewsapi.com/search-news';
 const TIME_ZONE = 'Asia/Kolkata';
@@ -417,82 +417,65 @@ function buildCandidates(items, dateKey) {
     return candidates;
 }
 
-async function importCandidates(candidates) {
-    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-    try {
-        const cleaned = await repairNaiduniaArticles();
-        if (!candidates.length) return { imported: 0, duplicates: 0, cleaned, stories: [] };
-
-        const links = candidates.map(item => item.rssLink);
-        const norms = candidates.map(item => item.headingNorm);
-        const existing = await News.find({
-            $or: [{ rssLink: { $in: links } }, { headingNorm: { $in: norms } }],
-        }, { rssLink: 1, headingNorm: 1, content: 1 }).lean();
-        const existingByLink = new Map(existing
-            .filter(item => item.rssLink)
-            .map(item => [normalizeLink(item.rssLink), item]));
-        const existingNorms = new Set(existing.map(item => item.headingNorm).filter(Boolean));
-        const fresh = [];
-        for (const candidate of candidates) {
-            if (existingByLink.has(normalizeLink(candidate.rssLink)) || existingNorms.has(candidate.headingNorm)) continue;
-            fresh.push(candidate);
-        }
-        if (!fresh.length) return { imported: 0, duplicates: candidates.length, cleaned, stories: [] };
-
-        const stories = [];
-        for (let index = 0; index < fresh.length; index++) {
-            const article = fresh[index];
-            if (article.photos[0]) {
-                article.photos = [await uploadImage(article.photos[0], `worldnews-bhopal-${Date.now()}-${index}.jpg`)];
-            }
-
-            const baseSlug = generateSlug(article.heading);
-            let slug = baseSlug;
-            let suffix = 1;
-            while (await News.findOne({ slug }).select('_id').lean()) {
-                suffix++;
-                slug = `${baseSlug}-${suffix}`;
-            }
-            article.slug = slug;
-
-            const saved = await new News(article).save();
-            console.log(`Imported: ${article.heading} [${article.rssSource}]`);
-            stories.push({
-                title: saved.heading,
-                slug: saved.slug,
-                source: saved.rssSource,
-                category: saved.category,
-            });
-        }
-        return { imported: fresh.length, duplicates: candidates.length - fresh.length, cleaned, stories };
-    } finally {
-        await mongoose.disconnect();
-    }
+function toWordPressHtml(value) {
+    return String(value || '')
+        .split(/\\n\\s*\\n/)
+        .map(paragraph => paragraph.trim())
+        .filter(Boolean)
+        .map(paragraph => '<p>' + escapeHtml(paragraph).replace(/\\n/g, '<br>') + '</p>')
+        .join('\\n');
 }
 
-async function repairNaiduniaArticles() {
-    const dirtyArticles = await News.find({
-        rssLink: /^https?:\/\/(?:www\.)?naidunia\.com\//i,
-        content: NAIDUNIA_PAGE_CHROME,
-    }, { heading: 1, content: 1 }).limit(100).lean();
-    let cleaned = 0;
+async function importCandidates(candidates) {
+    const token = await wordpress.getAccessToken();
+    const cleaned = 0;
+    if (!candidates.length) return { imported: 0, duplicates: 0, cleaned, stories: [] };
 
-    for (const article of dirtyArticles) {
-        const content = cleanArticleText(article.content, article.heading);
-        if (!content || content === article.content || hasPageChrome(content)) continue;
-
-        const result = await News.updateOne(
-            { _id: article._id, content: article.content },
-            { $set: { content } }
-        );
-        if (result.modifiedCount === 1) {
-            cleaned++;
-            console.log(`Removed publisher page chrome from existing article: ${article.heading}`);
-        } else {
-            console.warn(`Could not clean existing article (it may have changed concurrently): ${article.heading}`);
+    const stories = [];
+    let duplicates = 0;
+    for (let index = 0; index < candidates.length; index++) {
+        const article = candidates[index];
+        const slug = generateSlug(article.heading);
+        const existing = await wordpress.findPostBySlug(token, slug);
+        if (existing) {
+            duplicates++;
+            console.log(`Skipped duplicate in WordPress: ${article.heading} (${slug})`);
+            continue;
         }
+
+        let featuredImageId = null;
+        if (article.photos[0]) {
+            const imageUrl = await uploadImage(article.photos[0], `worldnews-bhopal-${Date.now()}-${index}.jpg`);
+            try {
+                const media = await wordpress.uploadMedia(token, imageUrl, `worldnews-bhopal-${Date.now()}-${index}.jpg`);
+                featuredImageId = media.ID;
+            } catch (error) {
+                console.warn(`WordPress image upload failed for "${article.heading}": ${error.message}`);
+            }
+        }
+
+        const categoryId = article.category === 'crime' ? 1365 : 1360;
+        const post = await wordpress.createPost(token, {
+            title: article.heading,
+            slug,
+            content: toWordPressHtml(article.content),
+            excerpt: article.content.slice(0, 280),
+            status: 'publish',
+            categories: [categoryId],
+            date: article.date.toISOString(),
+            featured_image: featuredImageId || undefined,
+        });
+
+        console.log(`Published to WordPress: ${article.heading} [${article.category}] ${post.URL || post.url || ''}`);
+        stories.push({
+            title: post.title || article.heading,
+            slug: post.slug || slug,
+            url: post.URL || post.url || '',
+            source: article.rssSource,
+            category: article.category,
+        });
     }
-    return cleaned;
+    return { imported: stories.length, duplicates, cleaned, stories };
 }
 
 function escapeHtml(value) {
@@ -523,7 +506,7 @@ async function sendReport({ imported, duplicates, cleaned, stories, error }) {
         <td style="padding:6px 12px">${escapeHtml(story.title)}</td>
         <td style="padding:6px 12px;color:#6b7280">${escapeHtml(story.source)}</td>
         <td style="padding:6px 12px;color:#6b7280">${escapeHtml(story.category)}</td>
-        <td style="padding:6px 12px"><a href="${siteUrl}/news/${encodeURIComponent(story.slug)}">${siteUrl}/news/${escapeHtml(story.slug)}</a></td>
+        <td style="padding:6px 12px"><a href="${escapeHtml(story.url || (siteUrl + '/' + encodeURIComponent(story.slug) + '/'))}">${escapeHtml(story.url || (siteUrl + '/' + encodeURIComponent(story.slug) + '/'))}</a></td>
       </tr>`).join('');
     const status = error
         ? `Failed: ${escapeHtml(error instanceof Error ? error.message : String(error))}`
@@ -577,7 +560,7 @@ async function sendReport({ imported, duplicates, cleaned, stories, error }) {
 async function main() {
     const apiKey = process.env.WORLDNEWS_API_KEY;
     if (!apiKey) throw new Error('WORLDNEWS_API_KEY is not set; add it as a GitHub Actions secret.');
-    if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not set.');
+    // WordPress is the sole destination; no MongoDB connection is used.
 
     const window = getIstDayWindow();
     console.log(`Fetching up to ${RESULT_LIMIT} Hindi stories matching Bhopal, Madhya Pradesh, crime, or murder (latest first).`);
@@ -593,7 +576,6 @@ async function main() {
 if (require.main === module) {
     main().catch(async error => {
         console.error(`World News import failed: ${error.message}`);
-        if (mongoose.connection.readyState !== 0) await mongoose.disconnect().catch(() => {});
         await sendReport({ imported: 0, duplicates: 0, cleaned: 0, stories: [], error });
         process.exitCode = 1;
     });
@@ -610,6 +592,5 @@ module.exports = {
     isSameIstDay,
     normalizeHeading,
     parsePublishDate,
-    repairNaiduniaArticles,
     sendReport,
 };
