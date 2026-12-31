@@ -9,33 +9,22 @@ require('dotenv').config();
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 
-const mongoose  = require('mongoose');
-const ImageKit  = require('imagekit');
-const sharp     = require('sharp');
 const RSSParser = require('rss-parser');
-const { News, generateSlug } = require('./models/News');
-
-const rssParser = new RSSParser({
-    customFields: { item: ['media:content', 'media:thumbnail', 'enclosure', 'source'] },
-    timeout: 10000,
-    // Several publishers (News18, Dainik Bhaskar) 403 the default 'rss-parser' User-Agent —
-    // a real browser UA gets through.
-    headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'application/rss+xml, application/xml, text/xml, */*',
-    },
-});
-
-// Used only for the email report's article links — not read anywhere else in this file.
-const SITE_URL = (process.env.SITE_URL || 'https://voiceofkranti.com').replace(/\/$/, '');
-
-const imagekit = (process.env.IMAGEKIT_PUBLIC_KEY && process.env.IMAGEKIT_PRIVATE_KEY && process.env.IMAGEKIT_URL_ENDPOINT)
-    ? new ImageKit({
-        publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
-        privateKey: process.env.IMAGEKIT_PRIVATE_KEY,
-        urlEndpoint: process.env.IMAGEKIT_URL_ENDPOINT,
-    })
-    : null;
+const { getAccessToken, findPostBySlug, createPost, uploadMedia } = require('./lib/wordpress');
+const { generateSlug } = require('./models/News');
+let wpToken = null;
+const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360, itihas:1370 };
+async function publishToWordPress(article) {
+ const base=generateSlug(article.heading); let slug=base, suffix=1;
+ while(await findPostBySlug(wpToken,slug)){suffix++;slug=`${base}-${suffix}`;if(suffix>20)throw new Error('Slug collision limit reached');}
+ let featuredImage=null; const imageUrl=article.photos&&article.photos[0];
+ if(imageUrl&&/^https?:\\/\\//i.test(imageUrl)){try{const media=await uploadMedia(wpToken,imageUrl,`vok-${slug}.jpg`);featuredImage=media.ID||null;}catch(err){console.warn('Image upload failed:',err.message);}}
+ const plain=String(article.content||'').replace(/\\r/g,'');
+ const html=plain.split(/\\n{2,}|\\n/).map(p=>p.trim()).filter(Boolean).map(p=>p.startsWith('## ')?`<h2>${escapeHtml(p.slice(3))}</h2>`:`<p>${escapeHtml(p)}</p>`).join('\\n');
+ const post=await createPost(wpToken,{title:article.heading,content:html,excerpt:plain.slice(0,280),slug,status:'publish',categories:[CATEGORY_IDS[article.category]||CATEGORY_IDS.desh],date:article.date||new Date(),...(featuredImage?{featured_image:featuredImage}:{})});
+ return {title:article.heading,slug:post.slug||slug,source:article.rssSource,url:post.URL||post.url||''};
+}
+function escapeHtml(v){return String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 
 // ── RSS sources (kept in sync with server.js's own copy — this is a deliberate
 // duplication, same convention sync-pbshabd.js already uses for its own category/
@@ -280,55 +269,6 @@ function paragraphizeLegacyImportedText(content = '') {
     return cleaned;
 }
 
-// ── Image compression + ImageKit upload (same as server.js's compressImageBuffer /
-// uploadBufferToImageKit / uploadImageFromUrl — the CPU-heavy sharp work this whole
-// script exists to move off Vercel) ───────────────────────────────────────────
-async function compressImageBuffer(buffer) {
-    try {
-        return await sharp(buffer)
-            .rotate()
-            .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
-            .jpeg({ quality: 85, mozjpeg: true })
-            .toBuffer();
-    } catch (err) {
-        console.warn('Image compression failed, uploading original buffer:', err.message);
-        return buffer;
-    }
-}
-
-async function uploadBufferToImageKit(buffer, fileName, folder) {
-    if (!imagekit) return null;
-    try {
-        const compressed = await compressImageBuffer(buffer);
-        const result = await imagekit.upload({ file: compressed, fileName, folder, useUniqueFileName: true });
-        return result.url;
-    } catch (err) {
-        console.warn('ImageKit upload failed:', err.message);
-        return null;
-    }
-}
-
-async function uploadImageFromUrl(imageUrl) {
-    if (!imageUrl || imageUrl.includes('res.cloudinary.com') || imageUrl.includes('ik.imagekit.io') || !imagekit) return imageUrl;
-    try {
-        const res = await fetch(imageUrl, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-                'Referer': new URL(imageUrl).origin + '/',
-                'Accept': 'image/*,*/*;q=0.8',
-            },
-            signal: AbortSignal.timeout(8000),
-        });
-        if (!res.ok || !res.headers.get('content-type')?.startsWith('image')) return imageUrl;
-        const buffer = Buffer.from(await res.arrayBuffer());
-        const url = await uploadBufferToImageKit(buffer, `news-${Date.now()}.jpg`, 'news');
-        return url || imageUrl;
-    } catch (e) {
-        console.warn('uploadImageFromUrl failed for', imageUrl, '—', e.message);
-        return imageUrl;
-    }
-}
-
 // ── RSS import (same logic as server.js's fetchAndImportRSS) ─────────────────
 async function fetchAndImportRSS() {
     console.log('=== Fetching RSS feeds (parallel + batch) ===');
@@ -398,44 +338,10 @@ async function fetchAndImportRSS() {
         return true;
     });
 
-    const allLinks = dedupedCandidates.map(c => c.rssLink);
-    const allNorms = dedupedCandidates.map(c => c.headingNorm);
-    const existing = await News.find(
-        { $or: [{ rssLink: { $in: allLinks } }, { headingNorm: { $in: allNorms } }] },
-        { rssLink: 1, headingNorm: 1 }
-    ).lean();
-    const existingLinks = new Set(existing.map(e => e.rssLink).filter(Boolean));
-    const existingNorms = new Set(existing.map(e => e.headingNorm).filter(Boolean));
-
-    const newDocs = dedupedCandidates.filter(c => !existingLinks.has(c.rssLink) && !existingNorms.has(c.headingNorm));
-    if (!newDocs.length) { console.log('=== RSS import done: 0 new (all duplicates) ==='); return { count: 0, stories: [] }; }
-
-    await Promise.allSettled(
-        newDocs
-            .filter(doc => doc.photos && doc.photos[0] && !doc.photos[0].includes('res.cloudinary.com') && !doc.photos[0].includes('ik.imagekit.io'))
-            .map(async doc => {
-                const uploaded = await uploadImageFromUrl(doc.photos[0]);
-                if (uploaded !== doc.photos[0]) doc.photos = [uploaded];
-            })
-    );
-
-    const batchSlugs = new Set();
-    for (const doc of newDocs) {
-        if (!doc.heading) continue;
-        const base = generateSlug(doc.heading);
-        let slug = base, counter = 1;
-        while (batchSlugs.has(slug)) { counter++; slug = `${base}-${counter}`; }
-        batchSlugs.add(slug);
-        doc.slug = slug;
-    }
-
-    await News.insertMany(newDocs, { ordered: false }).catch(err => {
-        if (err.code !== 11000) console.error('insertMany error:', err.message);
-    });
-
-    const stories = newDocs.map(d => ({ title: d.heading, slug: d.slug, source: d.rssSource }));
-    console.log(`=== RSS import done: ${newDocs.length} new articles ===`);
-    return { count: newDocs.length, stories };
+    const stories=[];
+    for(const doc of dedupedCandidates){try{const result=await publishToWordPress(doc);stories.push(result);console.log('✔ WordPress RSS:',result.title);}catch(err){console.error('✗ RSS publish failed:',err.message);}}
+    console.log(`=== RSS import done: ${stories.length} published to WordPress ===`);
+    return {count:stories.length,stories};
 }
 
 // ── GNews API (same logic as server.js's fetchFromGNewsAPI) ──────────────────
@@ -475,10 +381,7 @@ async function fetchFromGNewsAPI() {
                 if (isBlockedDomain(item.url)) continue;
 
                 const normHead = normalizeHeading(item.title);
-                const exists = await News.findOne({
-                    $or: [{ rssLink: item.url }, { headingNorm: normHead }]
-                }).lean();
-                if (exists) continue;
+                if (await findPostBySlug(wpToken, generateSlug(item.title))) continue;
 
                 const photo = (item.image && item.image.startsWith('http')) ? item.image : null;
                 const itemPublished = item.publishedAt ? new Date(item.publishedAt) : new Date();
@@ -507,9 +410,7 @@ async function fetchFromGNewsAPI() {
                     formattedDate: pubDate.toLocaleDateString('hi-IN', { year: 'numeric', month: 'long', day: 'numeric' })
                 };
 
-                const saved = await new News(newsData).save();
-                totalImported++;
-                stories.push({ title: saved.heading, slug: saved.slug, source: 'GNews' });
+                const published=await publishToWordPress({...newsData,rssSource:'GNews'});totalImported++;stories.push(published);
             }
             console.log(`✓ GNews ${req.label}: processed`);
         } catch (err) {
@@ -557,10 +458,7 @@ async function fetchFromCurrentsAPI() {
                 if (isBlockedDomain(item.url)) continue;
 
                 const normHead = normalizeHeading(item.title);
-                const exists = await News.findOne({
-                    $or: [{ rssLink: item.url }, { headingNorm: normHead }]
-                }).lean();
-                if (exists) continue;
+                if (await findPostBySlug(wpToken, generateSlug(item.title))) continue;
 
                 const photo = (item.image && item.image.startsWith('http') && item.image !== 'None') ? item.image : null;
                 const itemPub = item.published ? new Date(item.published) : new Date();
@@ -588,9 +486,7 @@ async function fetchFromCurrentsAPI() {
                     formattedDate: pubDate.toLocaleDateString('hi-IN', { year: 'numeric', month: 'long', day: 'numeric' })
                 };
 
-                const saved = await new News(newsData).save();
-                totalImported++;
-                stories.push({ title: saved.heading, slug: saved.slug, source: 'Currents' });
+                const published=await publishToWordPress({...newsData,rssSource:'Currents'});totalImported++;stories.push(published);
             }
             console.log(`✓ Currents ${req.label}: processed`);
         } catch (err) {
@@ -637,10 +533,7 @@ async function fetchFromNewsDataAPI() {
                 if (isBlockedDomain(item.link)) continue;
 
                 const normHead = normalizeHeading(item.title);
-                const exists = await News.findOne({
-                    $or: [{ rssLink: item.link }, { headingNorm: normHead }]
-                }).lean();
-                if (exists) continue;
+                if (await findPostBySlug(wpToken, generateSlug(item.title))) continue;
 
                 const photo = (item.image_url && item.image_url.startsWith('http')) ? item.image_url : null;
                 const itemDate = item.pubDate ? new Date(item.pubDate) : new Date();
@@ -674,9 +567,7 @@ async function fetchFromNewsDataAPI() {
                     formattedDate: pubDate.toLocaleDateString('hi-IN', { year: 'numeric', month: 'long', day: 'numeric' })
                 };
 
-                const saved = await new News(newsData).save();
-                totalImported++;
-                stories.push({ title: saved.heading, slug: saved.slug, source: 'NewsData.io' });
+                const published=await publishToWordPress({...newsData,rssSource:'NewsData.io'});totalImported++;stories.push(published);
             }
             console.log(`✓ NewsData.io ${req.label}: processed`);
         } catch (err) {
@@ -740,10 +631,8 @@ async function sendReport({ imported, breakdown, stories, error }) {
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 async function main() {
-    if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI not set');
-
-    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-    console.log('✅ MongoDB connected');
+    wpToken = await getAccessToken();
+    console.log('✅ WordPress OAuth connected');
 
     const rss      = await fetchAndImportRSS();
     const api      = await fetchFromNewsDataAPI();
@@ -761,7 +650,6 @@ async function main() {
         error: null,
     });
 
-    await mongoose.disconnect();
     process.exit(0);
 }
 
