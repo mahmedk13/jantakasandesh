@@ -104,7 +104,7 @@ function decodeHtmlEntities(value) {
         .replace(/&gt;/gi, '>')
         .replace(/&quot;/gi, '"')
         .replace(/&#39;|&apos;/gi, "'")
-        .replace(/&#(\\d+);/g, (_, n) => decodeCodePoint(n))
+        .replace(/&#(\d+);/g, (_, n) => decodeCodePoint(n))
         .replace(/&#x([0-9a-f]+);/gi, (_, n) => decodeCodePoint(n, 16))
         .replace(/&[a-z]+;/gi, ' ');
 }
@@ -112,16 +112,16 @@ function decodeHtmlEntities(value) {
 function cleanText(value) {
     if (typeof value !== 'string') return '';
     return decodeHtmlEntities(value)
-        .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, '')
-        .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, '')
-        .replace(/<br\\s*\\/?>/gi, '\\n')
-        .replace(/<\\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\\n\\n')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
         .replace(/<[^>]+>/g, '')
-        .replace(/&quot;\\s*,\\s*&quot;category&quot;:[\\s\\S]*$/i, '')
-        .replace(/"\\s*,\\s*"category"\\s*:\\s*\\{[\\s\\S]*$/i, '')
-        .replace(/[ \\t]+\\n/g, '\\n')
-        .replace(/\\n[ \\t]+/g, '\\n')
-        .replace(/\\n{3,}/g, '\\n\\n')
+        .replace(/&quot;\s*,\s*&quot;category&quot;:[\s\S]*$/i, '')
+        .replace(/"\s*,\s*"category"\s*:\s*\{[\s\S]*$/i, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n[ \t]+/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
 
@@ -435,22 +435,22 @@ function buildCandidates(items, dateKey) {
 }
 
 function toWordPressHtml(value) {
-    const text = String(value || '').replace(/\\r\\n?/g, '\\n').trim();
+    const text = String(value || '').replace(/\r\n?/g, '\n').trim();
     if (!text) return '';
     // Keep valid source formatting; otherwise create paragraphs from actual line breaks.
-    if (/<\\/?(?:p|br|strong|b|em|i|u|h[2-4]|ul|ol|li|blockquote|a)\\b[^>]*>/i.test(text)) {
+    if (/<\/?(?:p|br|strong|b|em|i|u|h[2-4]|ul|ol|li|blockquote|a)\b[^>]*>/i.test(text)) {
         return text
-            .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, '')
-            .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, '')
-            .replace(/\\son[a-z]+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, '')
+            .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+            .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+            .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
             .replace(/javascript:/gi, '');
     }
     return text
-        .split(/\\n\\s*\\n/)
+        .split(/\n\s*\n/)
         .map(paragraph => paragraph.trim())
         .filter(Boolean)
-        .map(paragraph => '<p>' + escapeHtml(paragraph).replace(/\\n/g, '<br>') + '</p>')
-        .join('\\n');
+        .map(paragraph => '<p>' + escapeHtml(paragraph).replace(/\n/g, '<br>') + '</p>')
+        .join('\n');
 }
 
 async function importCandidates(candidates) {
