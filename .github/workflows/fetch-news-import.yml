@@ -31,10 +31,11 @@ jobs:
       - name: Run RSS + NewsData.io + GNews + Currents import
         run: node fetch-news-import.js
         env:
-          MONGODB_URI:            ${{ secrets.MONGODB_URI }}
-          IMAGEKIT_PUBLIC_KEY:    ${{ secrets.IMAGEKIT_PUBLIC_KEY }}
-          IMAGEKIT_PRIVATE_KEY:   ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
-          IMAGEKIT_URL_ENDPOINT:  ${{ secrets.IMAGEKIT_URL_ENDPOINT }}
+          WP_SITE_URL:            ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME:            ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD:        ${{ secrets.WP_APP_PASSWORD }}
+          WP_CLIENT_ID:           ${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET:       ${{ secrets.WP_CLIENT_SECRET }}
           NEWSDATA_API_KEY:       ${{ secrets.NEWSDATA_API_KEY }}
           GNEWS_API_KEY:          ${{ secrets.GNEWS_API_KEY }}
           CURRENTS_API_KEY:       ${{ secrets.CURRENTS_API_KEY }}
