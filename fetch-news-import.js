@@ -13,23 +13,24 @@ const RSSParser = require('rss-parser');
 const { getAccessToken, findPostBySlug, createPost, uploadMedia } = require('./lib/wordpress');
 const { generateSlug } = require('./models/News');
 let wpToken = null;
-const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360, itihas:1362 };
+const SITE_URL = (process.env.WP_SITE_URL || 'https://voiceofkranti.com').replace(/\/$/, '');
+const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360,  };
 async function publishToWordPress(article) {
  const base = generateSlug(article.heading);
  let slug = base, suffix = 1;
  while (await findPostBySlug(wpToken, slug)) {
-  suffix++; slug = \${base}-\${suffix};
+  suffix++; slug = base + '-' + suffix;
   if (suffix > 20) throw new Error('Slug collision limit reached');
  }
  let featuredImage = null;
  const imageUrl = article.photos && article.photos[0];
  if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
-  try { const media = await uploadMedia(wpToken, imageUrl, \`vok-\${slug}.jpg\`); featuredImage = media.ID || null; }
+  try { const media = await uploadMedia(wpToken, imageUrl, 'vok-' + slug + '.jpg'); featuredImage = media.ID || null; }
   catch (err) { console.warn('Image upload failed:', err.message); }
  }
  const plain = String(article.content || '').replace(/\r/g, '');
  const html = plain.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean)
-  .map(p => p.startsWith('## ') ? \`<h2>\${escapeHtml(p.slice(3))}</h2>\` : \`<p>\${escapeHtml(p)}</p>\`).join('\n');
+  .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\n');
  const post = await createPost(wpToken, {
   title: article.heading, content: html, excerpt: plain.slice(0, 280), slug, status: 'publish',
   categories: [CATEGORY_IDS[article.category] || CATEGORY_IDS.desh],
