@@ -167,6 +167,7 @@ function cleanArticleText(value, heading) {
         .replace(/(?:^|\n)\s*एक क्लिक पर पढ़ें[\s\S]*$/i, '')
         .replace(/(?:^|\n)\s*Tags:\s*[\s\S]*$/i, '')
         .replace(/(?:^|\n)\s*(?:Published by|Updated|Link Copied|Trending Videos|Next Article|Please wait\.\.\.|ऐप में पढ़ें|फ्री ई-पेपर|अपना शहर चुनें).*$/gim, '')
+        .replace(/(?:^|\n)\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}[^\n]*/gim, '')
         .replace(/Add as a preferred source on google/gi, '')
         .replace(/सबसे विश्वसनीय Hindi News वेबसाइट[\s\S]*$/i, '')
         .replace(/हम डाटा संग्रह टूल्स[\s\S]*$/i, '')
