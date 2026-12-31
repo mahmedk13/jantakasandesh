@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Validate importer syntax
+        run: node --check fetch-news-import.js
+
       - name: Run RSS + NewsData.io + GNews + Currents import
         run: node fetch-news-import.js
         env:
