@@ -29,11 +29,18 @@ async function publishToWordPress(article) {
   try { const media = await uploadMedia(wpToken, imageUrl, 'vok-' + slug + '.jpg'); featuredImage = media.ID || null; }
   catch (err) { console.warn('Image upload failed:', err.message); }
  }
- const plain = String(article.content || '').replace(/\r/g, '');
- const html = plain.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean)
-  .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\n');
+ const plain = String(article.content || '').replace(/\\r/g, '');
+ const html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\\b/i.test(plain)
+  ? sanitizeRichHtml(plain)
+  : plain.split(/\\n{2,}|\\n/).map(p => p.trim()).filter(Boolean)
+    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\\n');
+ const sourceUrl = /^https?:\\/\\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
+ const sourceName = String(article.rssSource || 'मूल स्रोत').trim();
+ const attribution = sourceUrl
+  ? '<p class="source-attribution"><strong>स्रोत:</strong> <a href="' + escapeHtml(sourceUrl) + '" target="_blank" rel="noopener noreferrer nofollow">' + escapeHtml(sourceName) + '</a></p>'
+  : '';
  const post = await createPost(wpToken, {
-  title: article.heading, content: html, excerpt: plain.slice(0, 280), slug, status: 'publish',
+  title: article.heading, content: html + (attribution ? '\\n' + attribution : ''), excerpt: cleanHtml(plain).slice(0, 280), slug, status: 'publish',
   categories: [CATEGORY_IDS[article.category] || CATEGORY_IDS.desh],
   date: article.date || new Date(), ...(featuredImage ? { featured_image: featuredImage } : {}),
  });
@@ -240,8 +247,38 @@ function plainBodyCharCount(content = '') {
 
 const MIN_IMPORTED_BODY_CHARS = 1400;
 
+function sanitizeRichHtml(raw = '') {
+    let html = String(raw || '');
+    if (!html) return '';
+    html = html
+        .replace(/<!--[\\s\\S]*?-->/g, '')
+        .replace(/<\\s*(script|style|iframe|object|embed|form|input|button)[^>]*>[\\s\\S]*?<\\s*\\/\\s*\\1\\s*>/gi, '')
+        .replace(/\\s+on[a-z]+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, '')
+        .replace(/\\s+(?:srcdoc|formaction|style)\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, '');
+    const allowed = new Set(['p','br','div','span','strong','b','em','i','u','ul','ol','li','blockquote','h2','h3','h4','a','img','figure','figcaption','table','thead','tbody','tr','th','td','hr']);
+    html = html.replace(/<\\/?([a-z0-9-]+)([^>]*)>/gi, (tag, name, attrs) => {
+        const tagName = name.toLowerCase();
+        if (!allowed.has(tagName)) return '';
+        if (/^<\\s*\\//.test(tag)) return ['br','img','hr'].includes(tagName) ? '' : '</' + tagName + '>';
+        if (tagName === 'a') {
+            const href = (attrs.match(/\\bhref\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/i) || []).slice(1).find(Boolean) || '';
+            return /^https?:\\/\\//i.test(href) ? '<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer nofollow">' : '<a>';
+        }
+        if (tagName === 'img') {
+            const src = (attrs.match(/\\bsrc\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/i) || []).slice(1).find(Boolean) || '';
+            const alt = (attrs.match(/\\balt\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/i) || []).slice(1).find(Boolean) || '';
+            return /^https?:\\/\\//i.test(src) ? '<img src="' + escapeHtml(src) + '" alt="' + escapeHtml(alt) + '" loading="lazy">' : '';
+        }
+        return '<' + tagName + '>';
+    });
+    return html.trim();
+}
+
 function paragraphizeLegacyImportedText(content = '') {
     if (typeof content !== 'string') return '';
+    if (/<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\\b/i.test(content)) {
+        return sanitizeRichHtml(content);
+    }
     const cleaned = cleanHtml(content).trim();
     if (!cleaned) return '';
     const withParagraphBreaks = cleaned
