@@ -11,10 +11,9 @@ require('dotenv').config();
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 
-const mongoose   = require('mongoose');
-const ImageKit   = require('imagekit');
-const sharp      = require('sharp');
-const { News, generateSlug } = require('./models/News');
+const sharp = require('sharp');
+const { generateSlug } = require('./models/News');
+const { getAccessToken, findPostBySlug, createPost, uploadMediaBuffer } = require('./lib/wordpress');
 
 const SITE_URL = (process.env.SITE_URL || 'https://voiceofkranti.com').replace(/\/$/, '');
 
@@ -151,32 +150,6 @@ async function getImageUrl(cookies, mediaId, ext, type = 'IMAGE') {
     return r.ok ? (await r.text()).trim() : null;
 }
 
-async function uploadToImageKit(imageUrl) {
-    if (!imageUrl) return null;
-    if (!process.env.IMAGEKIT_PRIVATE_KEY) {
-        console.warn('⚠️ IMAGEKIT_PRIVATE_KEY not set — skipping photo (PB SHABD S3 URLs expire in ~1h, not safe to store directly)');
-        return null;
-    }
-    try {
-        const res = await fetch(imageUrl, { signal: AbortSignal.timeout(8000) });
-        if (!res.ok || !res.headers.get('content-type')?.startsWith('image')) return null;
-        const buffer = Buffer.from(await res.arrayBuffer());
-        const compressed = await sharp(buffer)
-            .rotate()
-            .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
-            .jpeg({ quality: 85, mozjpeg: true })
-            .toBuffer()
-            .catch(() => buffer);
-        const imagekit = new ImageKit({
-            publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
-            privateKey: process.env.IMAGEKIT_PRIVATE_KEY,
-            urlEndpoint: process.env.IMAGEKIT_URL_ENDPOINT,
-        });
-        const result = await imagekit.upload({ file: compressed, fileName: `pbshabd-crime-${Date.now()}.jpg`, folder: 'news', useUniqueFileName: true });
-        return result.url;
-    } catch { return null; }
-}
-
 function stripHtml(html) {
     return (html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
         .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
@@ -245,7 +218,7 @@ async function sendReport({ imported, skipped, stories, error }) {
     <tr>
       <td style="padding:6px 12px;color:#6b7280">${i + 1}</td>
       <td style="padding:6px 12px">${s.title}</td>
-      <td style="padding:6px 12px"><a href="${SITE_URL}/news/${s.slug}" style="color:#1d4ed8">${SITE_URL}/news/${s.slug}</a></td>
+      <td style="padding:6px 12px"><a href="${s.url || (SITE_URL + '/' + s.slug + '/')}" style="color:#1d4ed8">${SITE_URL}/news/${s.slug}</a></td>
     </tr>`).join('');
 
     const html = `
@@ -280,139 +253,122 @@ async function sendReport({ imported, skipped, stories, error }) {
 async function main() {
     if (!process.env.PBSHABD_EMAIL || !process.env.PBSHABD_PASSWORD)
         throw new Error('PBSHABD_EMAIL / PBSHABD_PASSWORD not set');
-    if (!process.env.MONGODB_URI)
-        throw new Error('MONGODB_URI not set');
-
-    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-    console.log('✅ MongoDB connected');
-
+    console.log('🔑 Connecting to WordPress…');
+    const wpToken = await getAccessToken();
+    console.log('✅ WordPress authentication successful');
     console.log('🔐 Logging into PB SHABD…');
     const cookies = await login();
     console.log('✅ Logged in');
 
-    let totalImported = 0, totalSkipped = 0;
+    let totalImported = 0, totalSkipped = 0, totalImageFailures = 0;
     const seenStoryIds = new Set();
     const importedStories = [];
-
-    // Direct Hindi crime-keyword full-text searches, each scoped to Madhya Pradesh —
-    // catches crime stories PB never tagged with its own "crime" category (common for
-    // local/stringer-filed MP reports), unlike relying on the category+state combo alone.
     const CRIME_KEYWORDS = ['हत्या', 'गिरफ्तार', 'पुलिस', 'अपराध', 'लूट', 'डकैती', 'दुष्कर्म', 'चोरी', 'फरार'];
-
     const fetchPlan = [
-        // PB's own category tag, scoped to MP — deeper pagination than the main sync's 1 page
         { page: 1, state: 'MADHYA PRADESH', pbCatId: CRIME_CATEGORY_ID, search: '', label: 'MP Crime pg1' },
         { page: 2, state: 'MADHYA PRADESH', pbCatId: CRIME_CATEGORY_ID, search: '', label: 'MP Crime pg2' },
         { page: 3, state: 'MADHYA PRADESH', pbCatId: CRIME_CATEGORY_ID, search: '', label: 'MP Crime pg3' },
-        // Bhopal free-text search — deeper pagination than the main sync's 2 pages
         { page: 1, state: '', pbCatId: '', search: 'भोपाल', label: 'Bhopal pg1' },
         { page: 2, state: '', pbCatId: '', search: 'भोपाल', label: 'Bhopal pg2' },
         { page: 3, state: '', pbCatId: '', search: 'भोपाल', label: 'Bhopal pg3' },
         { page: 4, state: '', pbCatId: '', search: 'भोपाल', label: 'Bhopal pg4' },
-        // Crime-keyword searches scoped to MP state
-        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: 'MADHYA PRADESH', pbCatId: '', search: kw, label: `MP "${kw}"` })),
-        // Same keywords as a plain full-text search (no state filter) — PB's own state
-        // field is often blank/wrong for local stringer reports, free-text is the fallback
-        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: '', pbCatId: '', search: `भोपाल ${kw}`, label: `Bhopal "${kw}"` })),
+        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: 'MADHYA PRADESH', pbCatId: '', search: kw, label: \`MP "\${kw}"\` })),
+        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: '', pbCatId: '', search: \`भोपाल \${kw}\`, label: \`Bhopal "\${kw}"\` })),
     ];
 
     for (const { page, state, pbCatId, search, label } of fetchPlan) {
-        console.log(`📄 Fetching [${label}]…`);
+        console.log(\`📄 Fetching [\${label}]…\`);
         let json;
-        try {
-            json = await fetchPage(cookies, page, state, pbCatId, search);
-        } catch (e) {
-            console.warn(`  ⚠️ Skipping [${label}] — fetch failed: ${e.message}`);
-            continue;
-        }
+        try { json = await fetchPage(cookies, page, state, pbCatId, search); }
+        catch (e) { console.warn(\`  ⚠️ Skipping [\${label}] — fetch failed: \${e.message}\`); continue; }
         const stories = json.data || [];
-        if (!stories.length) { console.log(`  No stories for [${label}]`); continue; }
+        if (!stories.length) { console.log(\`  No stories for [\${label}]\`); continue; }
         const sourceHint = pbCatId === CRIME_CATEGORY_ID ? 'crime' : 'bhopal';
-
         let importable = 0, dups = 0;
+
         for (const story of stories) {
-          try {
-            if (seenStoryIds.has(story.story_id)) continue;
-            const hasImage = (story.media || []).some(m =>
-                m.type === 'IMAGE' && VALID_IMAGE_EXTS.has((m.extention || '').toUpperCase()));
-            if (!IMPORT_TYPES.has(story.news_type) && !hasImage) continue;
-            seenStoryIds.add(story.story_id);
-            importable++;
-
-            const rssLink = `${PBSHABD_BASE}/download?story_id=${story.story_id}`;
-            if (await News.findOne({ rssLink }).lean()) { dups++; continue; }
-
-            // Skip articles older than 24 hours — old stories should have been picked up in earlier syncs
-            const storyDate = parsePbDate(story.created_at_src) || parsePbDate(story.created_at);
-            if (storyDate && Date.now() - storyDate.getTime() > 24 * 60 * 60 * 1000) {
-                console.log(`  ⏭ Old (${storyDate.toISOString().slice(0,10)}): ${story.title.substring(0, 50)}`);
-                dups++; continue;
-            }
-
-            const raw = stripHtml(story.story_intro_line);
-            const rawDesc = stripHtml(story.description || '');
-            const content = cleanPbContent(raw, story.title) || cleanPbContent(rawDesc, story.title) || '';
-            if (!content) continue;
-
-            const plainLen = content.replace(/\s+/g, ' ').trim().length;
-            if (plainLen < 800) {
-                console.log(`  ⏭ Too short (${plainLen} chars): ${story.title.substring(0, 50)}`);
-                dups++; continue;
-            }
-
-            let photoUrls = [];
-            if (!skipImages) {
-                const imgMediaList = (story.media || []).filter(m =>
+            try {
+                if (seenStoryIds.has(story.story_id)) continue;
+                const imageList = (story.media || []).filter(m =>
                     m.type === 'IMAGE' && VALID_IMAGE_EXTS.has((m.extention || '').toUpperCase()));
-                for (const imgMedia of imgMediaList) {
-                    const s3Url = await getImageUrl(cookies, imgMedia.media_id, imgMedia.extention).catch(() => null);
-                    const uploaded = s3Url ? await uploadToImageKit(s3Url) : null;
-                    if (uploaded) photoUrls.push(uploaded);
+                if (!IMPORT_TYPES.has(story.news_type) && !imageList.length) continue;
+                seenStoryIds.add(story.story_id);
+                importable++;
+
+                const baseSlug = generateSlug(story.title);
+                const existing = await findPostBySlug(wpToken, baseSlug);
+                if (existing && existing.ID) { dups++; console.log(\`  ↪ Already on WordPress: \${baseSlug}\`); continue; }
+
+                const storyDate = parsePbDate(story.created_at_src) || parsePbDate(story.created_at);
+                if (storyDate && Date.now() - storyDate.getTime() > 24 * 60 * 60 * 1000) {
+                    console.log(\`  ⏭ Old (\${storyDate.toISOString().slice(0,10)}): \${story.title.substring(0, 50)}\`);
+                    dups++; continue;
                 }
+                const raw = stripHtml(story.story_intro_line);
+                const rawDesc = stripHtml(story.description || '');
+                const content = cleanPbContent(raw, story.title) || cleanPbContent(rawDesc, story.title) || '';
+                if (!content) continue;
+                const plainLen = content.replace(/\s+/g, ' ').trim().length;
+                if (plainLen < 800) {
+                    console.log(\`  ⏭ Too short (\${plainLen} chars): \${story.title.substring(0, 50)}\`);
+                    dups++; continue;
+                }
+
+                let uploadedMedia = [];
+                if (!skipImages && imageList.length) {
+                    const imgMedia = imageList[0];
+                    try {
+                        const s3Url = await getImageUrl(cookies, imgMedia.media_id, imgMedia.extention);
+                        if (!s3Url) throw new Error('PB SHABD image URL unavailable');
+                        const source = await fetch(s3Url, { signal: AbortSignal.timeout(20000) });
+                        if (!source.ok) throw new Error(\`PB image download HTTP \${source.status}\`);
+                        const type = source.headers.get('content-type') || 'image/jpeg';
+                        if (!type.startsWith('image/')) throw new Error('PB media URL did not return an image');
+                        const input = Buffer.from(await source.arrayBuffer());
+                        const compressed = await sharp(input).rotate()
+                            .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+                            .jpeg({ quality: 85, mozjpeg: true }).toBuffer().catch(() => input);
+                        const media = await uploadMediaBuffer(wpToken, compressed,
+                            \`pbshabd-crime-\${story.story_id}-\${imgMedia.media_id}.jpg\`, 'image/jpeg');
+                        uploadedMedia.push(media);
+                    } catch (imageError) {
+                        totalImageFailures++;
+                        console.warn(\`  ⚠️ Image failed for \${story.title.substring(0, 45)}: \${imageError.message}\`);
+                    }
+                }
+                if (!uploadedMedia.length) {
+                    console.log(\`  ⏭ No WordPress photo: \${story.title.substring(0, 50)}\`);
+                    dups++; continue;
+                }
+
+                const category = categorize(story.title, story.state || '', content, sourceHint);
+                const categoryIds = { crime: 1365, khel: 1368, manoranjan: 1369, vyapar: 1367,
+                    rajniti: 1364, videsh: 1363, bhopal: 1360, desh: 1362, rajya: 1359 };
+                const paragraphs = content.replace(/\r/g, '').split(/\n+|<br\s*\/?\s*>/i)
+                    .map(part => part.trim()).filter(Boolean);
+                const htmlContent = paragraphs.map(part => {
+                    if (part.startsWith('## ')) return '<h2>' + escapeHtml(part.slice(3)) + '</h2>';
+                    return '<p>' + escapeHtml(part).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>') + '</p>';
+                }).join('\n');
+                const post = await createPost(wpToken, {
+                    title: story.title, content: htmlContent,
+                    excerpt: story.description ? stripHtml(story.description).slice(0, 300) : '',
+                    slug: baseSlug, status: 'publish', categories: [categoryIds[category] || 1359],
+                    date: storyDate || new Date(), featured_image: uploadedMedia[0].ID,
+                });
+                totalImported++;
+                importedStories.push({ title: story.title, slug: post.slug || baseSlug, url: post.URL || post.url || '' });
+                console.log(\`  ✔ [\${story.news_type}] Published to WordPress: \${story.title.substring(0, 60)} (WP #\${post.ID})\`);
+            } catch (e) {
+                console.warn(\`  ⚠️ Skipping story (\${(story.title || '').substring(0, 50)}): \${e.message}\`);
             }
-            // No real photo found — skip rather than fall back to the generic placeholder,
-            // now that PB SHABD volume is healthy enough to raise the quality bar.
-            if (!photoUrls.length) {
-                console.log(`  ⏭ No photo: ${story.title.substring(0, 50)}`);
-                dups++; continue;
-            }
-
-            const category = categorize(story.title, story.state || '', content, sourceHint);
-            const base = generateSlug(story.title);
-            let slug = base, ctr = 1;
-            while (await News.findOne({ slug }).lean()) { ctr++; slug = `${base}-${ctr}`; }
-
-            await new News({
-                heading:    story.title,
-                content,
-                category,
-                state:      category === 'rajya' ? detectState(story.title, story.state || '', content) : null,
-                author:     'Maroof Ahmed Khan',
-                photos:     photoUrls,
-                rssSource:  'PB SHABD',
-                rssLink,
-                isOriginal: false,
-                headingNorm:(story.title || '').toLowerCase().replace(/\s+/g, ' ').trim(),
-                date:       parsePbDate(story.created_at_src) || parsePbDate(story.created_at) || new Date(),
-                slug,
-            }).save();
-
-            totalImported++;
-            importedStories.push({ title: story.title, slug });
-            console.log(`  ✔ [${story.news_type}] ${story.title.substring(0, 60)}`);
-          } catch (e) {
-            console.warn(`  ⚠️ Skipping story (${(story.title || '').substring(0, 50)}): ${e.message}`);
-          }
         }
         totalSkipped += dups;
-        if (importable > 0 && dups === importable) console.log(`  All importable stories already in DB for [${label}]`);
+        if (importable > 0 && dups === importable) console.log(\`  All importable stories already on WordPress for [\${label}]\`);
     }
-
-    console.log(`\n✅ Done: ${totalImported} imported, ${totalSkipped} already existed.`);
+    console.log(\`\\n✅ Done: \${totalImported} published to WordPress, \${totalSkipped} already existed, \${totalImageFailures} image failures.\`);
     await sendReport({ imported: totalImported, skipped: totalSkipped, stories: importedStories, error: null });
-    await mongoose.disconnect();
 }
-
 main().catch(async err => {
     console.error('❌', err.message);
     await sendReport({ imported: 0, skipped: 0, stories: [], error: err }).catch(() => {});
