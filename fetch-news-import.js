@@ -336,25 +336,7 @@ function escapeHtml(v) {
  return String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-// ── RSS sources (kept in sync with server.js's own copy — this is a deliberate
-// duplication, same convention sync-pbshabd.js already uses for its own category/
-// state maps, rather than a shared module) ───────────────────────────────────
-const RSS_SOURCES = [
-    { name: 'BBC Hindi',         url: 'https://feeds.bbci.co.uk/hindi/rss.xml',                           defaultCategory: 'desh',       fullContent: false },
-    { name: 'Aaj Tak',           url: 'https://feeds.feedburner.com/aajtaklive',                           defaultCategory: 'desh',       fullContent: false },
-    { name: 'ABP Live',          url: 'https://www.abplive.com/news/india/feed',                           defaultCategory: 'desh',       fullContent: true  },
-    { name: 'Amar Ujala',        url: 'https://www.amarujala.com/rss/india-news.xml',                      defaultCategory: 'desh',       fullContent: false },
-    { name: 'News18 Hindi',      url: 'https://hindi.news18.com/commonfeeds/v1/hin/rss/nation.xml',        defaultCategory: 'desh',       fullContent: false },
-    { name: 'Dainik Bhaskar',    url: 'https://www.bhaskar.com/rss-v1--category-1061.xml',                  defaultCategory: 'desh',       fullContent: false },
-    { name: 'Google News Hindi', url: 'https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi',                defaultCategory: 'desh',       fullContent: false },
-    { name: 'ABP Live Apradh',   url: 'https://www.abplive.com/crime/feed',                               defaultCategory: 'crime',      fullContent: true  },
-    { name: 'BBC Hindi Videsh',  url: 'https://feeds.bbci.co.uk/hindi/world/rss.xml',                     defaultCategory: 'videsh',     fullContent: false },
-    { name: 'ABP Live Rajniti',  url: 'https://www.abplive.com/politics/feed',                            defaultCategory: 'rajniti',    fullContent: true  },
-    { name: 'ABP Live MP-CG',    url: 'https://www.abplive.com/states/madhya-pradesh-chhattisgarh/feed',  defaultCategory: 'rajya',      fullContent: true  },
-    { name: 'News18 Hindi MP',   url: 'https://hindi.news18.com/commonfeeds/v1/hin/rss/states/madhya-pradesh.xml', defaultCategory: 'rajya', fullContent: false },
-    { name: 'Patrika Bhopal',    url: 'https://cms.patrika.com/googlefeed/blog/location/bhopal-news',     defaultCategory: 'bhopal',     fullContent: false },
-    { name: 'MP Breaking News', url: 'https://www.mpbreakingnews.in/feed', defaultCategory: 'rajya', fullContent: true, minBodyChars: 800 },
-];
+
 
 const BLOCKED_DOMAINS = ['khulasaonline.com'];
 const isBlockedDomain = (url) => url && BLOCKED_DOMAINS.some(d => url.includes(d));
