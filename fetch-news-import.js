@@ -34,7 +34,7 @@ async function publishToWordPress(article) {
   ? sanitizeRichHtml(plain)
   : plain.split(/\\n{2,}|\\n/).map(p => p.trim()).filter(Boolean)
     .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\\n');
- const sourceUrl = /^https?:\\/\\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
+ const sourceUrl = /^https?:\/\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
  const sourceName = String(article.rssSource || 'मूल स्रोत').trim();
  const attribution = sourceUrl
   ? '<p class="source-attribution"><strong>स्रोत:</strong> <a href="' + escapeHtml(sourceUrl) + '" target="_blank" rel="noopener noreferrer nofollow">' + escapeHtml(sourceName) + '</a></p>'
