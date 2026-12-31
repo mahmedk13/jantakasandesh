@@ -435,7 +435,7 @@ async function main() {
             let uploadedMedia = [];
             if (!skipImages) {
                 const imgMediaList = (story.media || []).filter(m =>
-                    m.type === 'IMAGE' && VALID_IMAGE_EXTS.has((m.extention || '').toUpperCase()));
+                    m.type === 'IMAGE' && VALID_IMAGE_EXTS.has((m.extention || '').toUpperCase())).slice(0, 1);
                 for (const imgMedia of imgMediaList) {
                     const s3Url = await getImageUrl(cookies, imgMedia.media_id, imgMedia.extention).catch(() => null);
                     if (!s3Url) { totalImageFailures++; continue; }
