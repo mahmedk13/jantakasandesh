@@ -96,26 +96,32 @@ function decodeCodePoint(value, radix = 10) {
         : ' ';
 }
 
-function cleanText(value) {
-    if (typeof value !== 'string') return '';
-    return value
-        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
-        .replace(/<[^>]+>/g, '')
+function decodeHtmlEntities(value) {
+    return String(value || '')
         .replace(/&nbsp;|&#160;/gi, ' ')
         .replace(/&amp;/gi, '&')
         .replace(/&lt;/gi, '<')
         .replace(/&gt;/gi, '>')
         .replace(/&quot;/gi, '"')
         .replace(/&#39;|&apos;/gi, "'")
-        .replace(/&#(\d+);/g, (_, n) => decodeCodePoint(n))
+        .replace(/&#(\\d+);/g, (_, n) => decodeCodePoint(n))
         .replace(/&#x([0-9a-f]+);/gi, (_, n) => decodeCodePoint(n, 16))
-        .replace(/&[a-z]+;/gi, ' ')
-        .replace(/[ \t]+\n/g, '\n')
-        .replace(/\n[ \t]+/g, '\n')
-        .replace(/\n{3,}/g, '\n\n')
+        .replace(/&[a-z]+;/gi, ' ');
+}
+
+function cleanText(value) {
+    if (typeof value !== 'string') return '';
+    return decodeHtmlEntities(value)
+        .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, '')
+        .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, '')
+        .replace(/<br\\s*\\/?>/gi, '\\n')
+        .replace(/<\\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\\n\\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&quot;\\s*,\\s*&quot;category&quot;:[\\s\\S]*$/i, '')
+        .replace(/"\\s*,\\s*"category"\\s*:\\s*\\{[\\s\\S]*$/i, '')
+        .replace(/[ \\t]+\\n/g, '\\n')
+        .replace(/\\n[ \\t]+/g, '\\n')
+        .replace(/\\n{3,}/g, '\\n\\n')
         .trim();
 }
 
@@ -215,8 +221,19 @@ function getImageUrl(item) {
 }
 
 function categoryFor(title, content) {
-    const text = `${title || ''} ${content || ''}`.toLowerCase();
-    return CRIME_TERMS.some(term => text.includes(term)) ? 'crime' : 'bhopal';
+    const text = cleanText(`${title || ''} ${content || ''}`).toLowerCase();
+    const has = terms => terms.some(term => text.includes(term));
+
+    // Specific editorial subjects take priority over geography.
+    if (has(['हत्या', 'हत्याकांड', 'मर्डर', 'दुष्कर्म', 'बलात्कार', 'अपहरण', 'लूट', 'डकैती', 'चोरी', 'फायरिंग', 'गोलीबारी', 'आत्महत्या', 'rape', 'murder', 'robbery', 'theft', 'kidnap', 'assault', 'crime'])) return 'crime';
+    if (has(['चुनाव', 'विधानसभा', 'लोकसभा', 'कांग्रेस', 'भाजपा', 'सरकार गठन', 'मंत्री', 'मुख्यमंत्री', 'उपमुख्यमंत्री', 'राजनीति', 'राजनैतिक', 'राजनीतिक', 'सांसद', 'विधायक', 'politics', 'election', 'minister', 'chief minister'])) return 'rajniti';
+    if (has(['क्रिकेट', 'फुटबॉल', 'हॉकी', 'खेल', 'खिलाड़ी', 'मैच', 'टूर्नामेंट', 'आईपीएल', 'world cup', 'cricket', 'football', 'sports'])) return 'khel';
+    if (has(['फिल्म', 'अभिनेता', 'अभिनेत्री', 'बॉलीवुड', 'हॉलीवुड', 'टीवी शो', 'मनोरंजन', 'वेब सीरीज', 'सिनेमा', 'movie', 'actor', 'actress', 'entertainment'])) return 'manoranjan';
+    if (has(['शेयर बाजार', 'निफ्टी', 'सेंसेक्स', 'कारोबार', 'व्यापार', 'बिजनेस', 'उद्योग', 'निवेश', 'महंगाई', 'बैंक', 'business', 'market', 'economy', 'stock'])) return 'vyapar';
+    if (has(['अमेरिका', 'अमरीका', 'चीन', 'पाकिस्तान', 'नेपाल', 'बांग्लादेश', 'श्रीलंका', 'रूस', 'यूक्रेन', 'इजराइल', 'ईरान', 'विदेश', 'अंतरराष्ट्रीय', 'संयुक्त राष्ट्र', 'international', 'world news'])) return 'videsh';
+    if (has(['भोपाल', 'bpl'])) return 'bhopal';
+    if (has(['मध्य प्रदेश', 'मध्यप्रदेश', 'एमपी', 'इंदौर', 'जबलपुर', 'ग्वालियर', 'उज्जैन', 'रीवा', 'सतना', 'सागर', 'खंडवा', 'देवास', 'नर्मदापुरम', 'mp '])) return 'rajya';
+    return 'desh';
 }
 
 function delay(milliseconds) {
@@ -418,7 +435,17 @@ function buildCandidates(items, dateKey) {
 }
 
 function toWordPressHtml(value) {
-    return String(value || '')
+    const text = String(value || '').replace(/\\r\\n?/g, '\\n').trim();
+    if (!text) return '';
+    // Keep valid source formatting; otherwise create paragraphs from actual line breaks.
+    if (/<\\/?(?:p|br|strong|b|em|i|u|h[2-4]|ul|ol|li|blockquote|a)\\b[^>]*>/i.test(text)) {
+        return text
+            .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, '')
+            .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, '')
+            .replace(/\\son[a-z]+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, '')
+            .replace(/javascript:/gi, '');
+    }
+    return text
         .split(/\\n\\s*\\n/)
         .map(paragraph => paragraph.trim())
         .filter(Boolean)
@@ -454,7 +481,11 @@ async function importCandidates(candidates) {
             }
         }
 
-        const categoryId = article.category === 'crime' ? 1365 : 1360;
+        const categoryIds = {
+            crime: 1365, rajniti: 1364, desh: 1362, videsh: 1363,
+            khel: 1368, manoranjan: 1369, vyapar: 1367, rajya: 1359, bhopal: 1360,
+        };
+        const categoryId = categoryIds[article.category] || categoryIds.desh;
         const post = await wordpress.createPost(token, {
             title: article.heading,
             slug,
