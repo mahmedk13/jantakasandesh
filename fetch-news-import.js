@@ -29,18 +29,18 @@ async function publishToWordPress(article) {
   try { const media = await uploadMedia(wpToken, imageUrl, 'vok-' + slug + '.jpg'); featuredImage = media.ID || null; }
   catch (err) { console.warn('Image upload failed:', err.message); }
  }
- const plain = String(article.content || '').replace(/\\r/g, '');
- const html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\\b/i.test(plain)
+ const plain = String(article.content || '').replace(/\r/g, '');
+ const html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\b/i.test(plain)
   ? sanitizeRichHtml(plain)
-  : plain.split(/\\n{2,}|\\n/).map(p => p.trim()).filter(Boolean)
-    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\\n');
+  : plain.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean)
+    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\n');
  const sourceUrl = /^https?:\/\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
  const sourceName = String(article.rssSource || 'मूल स्रोत').trim();
  const attribution = sourceUrl
   ? '<p class="source-attribution"><strong>स्रोत:</strong> <a href="' + escapeHtml(sourceUrl) + '" target="_blank" rel="noopener noreferrer nofollow">' + escapeHtml(sourceName) + '</a></p>'
   : '';
  const post = await createPost(wpToken, {
-  title: article.heading, content: html + (attribution ? '\\n' + attribution : ''), excerpt: cleanHtml(plain).slice(0, 280), slug, status: 'publish',
+  title: article.heading, content: html + (attribution ? '\n' + attribution : ''), excerpt: cleanHtml(plain).slice(0, 280), slug, status: 'publish',
   categories: [CATEGORY_IDS[article.category] || CATEGORY_IDS.desh],
   date: article.date || new Date(), ...(featuredImage ? { featured_image: featuredImage } : {}),
  });
