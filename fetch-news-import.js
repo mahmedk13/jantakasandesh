@@ -13,7 +13,7 @@ const RSSParser = require('rss-parser');
 const { getAccessToken, findPostBySlug, createPost, uploadMedia } = require('./lib/wordpress');
 const { generateSlug } = require('./models/News');
 let wpToken = null;
-const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360, itihas:1370 };
+const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360, itihas:1362 };
 async function publishToWordPress(article) {
  const base=generateSlug(article.heading); let slug=base, suffix=1;
  while(await findPostBySlug(wpToken,slug)){suffix++;slug=`${base}-${suffix}`;if(suffix>20)throw new Error('Slug collision limit reached');}
