@@ -36,10 +36,12 @@ async function publishToWordPress(article) {
   return { title: article.heading, slug, source: article.rssSource, url: '', skipped: true, reason: 'featured_image_unavailable' };
  }
  const plain = String(article.content || '').replace(/\r/g, '');
- let html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\\b/i.test(plain)
-  ? sanitizeRichHtml(plain)
-  : plain.split(/\\n{2,}|\\n/).map(p => p.trim()).filter(Boolean)
-    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\\n');
+ // Detect actual HTML tags even when the source feed has already entity-encoded them.
+ const htmlCandidate = decodeHtmlEntities(plain);
+ let html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)(?:\s|\/?>)/i.test(htmlCandidate)
+  ? sanitizeRichHtml(htmlCandidate)
+  : plain.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean)
+    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\n');
  // The theme renders featured_media separately. Remove a matching leading RSS
  // image from the article body so the same photo is not displayed twice.
  if (featuredImage && imageUrl) html = removeLeadingFeaturedImage(html, imageUrl);
@@ -399,21 +401,33 @@ function removeLeadingFeaturedImage(html, featuredSourceUrl) {
     return result;
 }
 
+function decodeHtmlEntities(value = '') {
+    let decoded = String(value || '');
+    const entities = {
+        amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'",
+        '#x27': "'", nbsp: ' '
+    };
+    // RSS feeds may double- or triple-encode markup. Decode only known entities,
+    // one layer at a time, so encoded markup becomes markup before sanitizing.
+    for (let i = 0; i < 3; i++) {
+        const next = decoded.replace(/&(?:amp|lt|gt|quot|apos|#39|#x27|nbsp);/gi, entity => {
+            const key = entity.slice(1, -1).toLowerCase();
+            return entities[key] ?? entity;
+        });
+        if (next === decoded) break;
+        decoded = next;
+    }
+    return decoded;
+}
+
 function paragraphizeLegacyImportedText(content = '') {
     if (typeof content !== 'string') return '';
-    // Some feeds deliver HTML as escaped text (&lt;p&gt;). Decode once before
-    // detecting markup so it is sanitized and rendered as HTML, not wrapped
-    // inside a paragraph as visible tag characters.
-    const decoded = content
-        .replace(/&lt;/gi, '<')
-        .replace(/&gt;/gi, '>')
-        .replace(/&quot;/gi, '"')
-        .replace(/&#39;/gi, "'")
-        .replace(/&amp;/gi, '&');
-    if (/<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\b/i.test(decoded)) {
+    const decoded = decodeHtmlEntities(content).trim();
+    if (!decoded) return '';
+    if (/<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)(?:\s|\/?>)/i.test(decoded)) {
         return sanitizeRichHtml(decoded);
     }
-    const cleaned = cleanHtml(content).trim();
+    const cleaned = cleanHtml(decoded).trim();
     if (!cleaned) return '';
     const withParagraphBreaks = cleaned
         .replace(/([。!?])\s+(?=[A-Za-z\u0900-\u097F])/g, '$1\n')
