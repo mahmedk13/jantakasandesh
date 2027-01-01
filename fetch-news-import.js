@@ -25,9 +25,10 @@ async function publishToWordPress(article) {
  }
  const slug = base;
  let featuredImage = null;
+ let uploadedMediaUrl = '';
  const imageUrl = article.photos && article.photos[0];
  if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
-  try { const media = await uploadMedia(wpToken, imageUrl, 'vok-' + slug + '.jpg'); featuredImage = media.ID || null; }
+  try { const media = await uploadMedia(wpToken, imageUrl, 'vok-' + slug + '.jpg'); featuredImage = media.ID || null; uploadedMediaUrl = media.URL || ''; }
   catch (err) { console.warn('Image upload failed:', err.message); }
  }
  const plain = String(article.content || '').replace(/\r/g, '');
@@ -46,7 +47,7 @@ async function publishToWordPress(article) {
  const post = await createPost(wpToken, {
   title: article.heading, content: html + (attribution ? '\n' + attribution : ''), excerpt: cleanHtml(plain).slice(0, 280), slug, status: 'publish',
   categories: [CATEGORY_IDS[article.category] || CATEGORY_IDS.desh],
-  date: article.date || new Date(), ...(featuredImage ? { featured_image: featuredImage } : {}),
+  date: article.date || new Date(), ...(featuredImage ? { featured_image: featuredImage, featured_image_url: uploadedMediaUrl } : {}),
  });
  return { title: article.heading, slug: post.slug || slug, source: article.rssSource, url: post.URL || post.url || '' };
 }
