@@ -395,7 +395,6 @@ function removeLeadingFeaturedImage(html, featuredSourceUrl) {
         const candidate = normalize(src);
         return candidate.path && (candidate.path === featured.path || candidate.file === featured.file) ? '' : tag;
     });
-    // Remove empty paragraph/figure wrappers left behind by a removed image.
     result = result.replace(/<(p|figure)\b[^>]*>\s*<\/\1>/gi, '');
     return result;
 }
