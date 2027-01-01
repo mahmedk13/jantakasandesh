@@ -11,24 +11,30 @@ jobs:
       - name: Fetch public article as WhatsApp crawler
         run: |
           node <<'NODE'
-          const url = 'https://voiceofkranti.com/2027/01/01/mp-barfili-havaon-asar-gwalior-bhind/';
-          const res = await fetch(url, { headers: { 'user-agent': 'WhatsApp/2.0' }, redirect: 'follow' });
-          const html = await res.text();
-          console.log('HTTP_STATUS=' + res.status);
-          console.log('FINAL_URL=' + res.url);
-          console.log('CONTENT_TYPE=' + (res.headers.get('content-type') || ''));
-          for (const key of ['og:image','og:image:secure_url','twitter:image','og:title','og:url']) {
-            const re = new RegExp('<meta\\b(?=[^>]*(?:property|name)=[\\"\\']' + key.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&') + '[\\"\\'])[^>]*>', 'i');
-            const tag = html.match(re)?.[0] || '';
-            const value = tag.match(/content=[\\"\\']([^\\"\\']+)/i)?.[1] || '(missing)';
-            console.log(key.toUpperCase().replace(/[^A-Z0-9]+/g,'_') + '=' + value);
-          }
-          const img = html.match(/<meta\\b[^>]*(?:property|name)=[\\"\\'](?:og:image|twitter:image)[\\"\\'][^>]*content=[\\"\\']([^\\"\\']+)/i)?.[1];
-          if (img) {
-            try {
-              const ir = await fetch(img, { method: 'HEAD', headers: { 'user-agent': 'WhatsApp/2.0' } });
-              console.log('IMAGE_HTTP_STATUS=' + ir.status);
-              console.log('IMAGE_CONTENT_TYPE=' + (ir.headers.get('content-type') || ''));
-            } catch (e) { console.log('IMAGE_FETCH_ERROR=' + e.message); }
-          } else console.log('IMAGE_HTTP_STATUS=not-tested');
+          (async () => {
+            const url = 'https://voiceofkranti.com/2027/01/01/mp-barfili-havaon-asar-gwalior-bhind/';
+            const res = await fetch(url, { headers: { 'user-agent': 'WhatsApp/2.0' }, redirect: 'follow' });
+            const html = await res.text();
+            console.log('HTTP_STATUS=' + res.status);
+            console.log('FINAL_URL=' + res.url);
+            console.log('CONTENT_TYPE=' + (res.headers.get('content-type') || ''));
+            const tags = html.match(/<meta\b[^>]*>/gi) || [];
+            const values = {};
+            for (const tag of tags) {
+              const key = (tag.match(/\b(?:property|name)\s*=\s*["']([^"']+)["']/i) || [])[1]?.toLowerCase();
+              const value = (tag.match(/\bcontent\s*=\s*["']([^"']+)["']/i) || [])[1];
+              if (key && value) values[key] = value;
+            }
+            for (const key of ['og:image','og:image:secure_url','twitter:image','og:title','og:url']) {
+              console.log(key.toUpperCase().replace(/[^A-Z0-9]+/g,'_') + '=' + (values[key] || '(missing)'));
+            }
+            const img = values['og:image'] || values['twitter:image'];
+            if (img) {
+              try {
+                const ir = await fetch(img, { method: 'HEAD', headers: { 'user-agent': 'WhatsApp/2.0' } });
+                console.log('IMAGE_HTTP_STATUS=' + ir.status);
+                console.log('IMAGE_CONTENT_TYPE=' + (ir.headers.get('content-type') || ''));
+              } catch (e) { console.log('IMAGE_FETCH_ERROR=' + e.message); }
+            } else console.log('IMAGE_HTTP_STATUS=not-tested');
+          })().catch(e => { console.error(e); process.exit(1); });
           NODE
