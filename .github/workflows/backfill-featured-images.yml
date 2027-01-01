@@ -1,0 +1,36 @@
+name: Backfill Featured Images for Old News
+
+on:
+  push:
+    paths:
+      - 'backfill-featured-images.js'
+      - '.github/workflows/backfill-featured-images.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: backfill-featured-images
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Backfill missing featured images
+        run: node backfill-featured-images.js
+        env:
+          WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          WP_CLIENT_ID: ${{ secrets.WP_CLIENT_ID }}
+          WP_CLIENT_SECRET: ${{ secrets.WP_CLIENT_SECRET }}
+          DEFAULT_NEWS_FEATURED_IMAGE_ID: '2068'
