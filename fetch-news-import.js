@@ -30,10 +30,13 @@ async function publishToWordPress(article) {
   catch (err) { console.warn('Image upload failed:', err.message); }
  }
  const plain = String(article.content || '').replace(/\r/g, '');
- const html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\b/i.test(plain)
+ let html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\\b/i.test(plain)
   ? sanitizeRichHtml(plain)
-  : plain.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean)
-    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\n');
+  : plain.split(/\\n{2,}|\\n/).map(p => p.trim()).filter(Boolean)
+    .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\\n');
+ // The theme renders featured_media separately. Remove a matching leading RSS
+ // image from the article body so the same photo is not displayed twice.
+ if (featuredImage && imageUrl) html = removeLeadingFeaturedImage(html, imageUrl);
  const sourceUrl = /^https?:\/\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
  const sourceName = String(article.rssSource || 'मूल स्रोत').trim();
  const attribution = sourceUrl
@@ -272,6 +275,23 @@ function sanitizeRichHtml(raw = '') {
         return '<' + tagName + '>';
     });
     return html.trim();
+}
+
+function removeLeadingFeaturedImage(html, featuredSourceUrl) {
+ const normalize = value => {
+  try {
+   const url = new URL(String(value || ''));
+   return (url.hostname + url.pathname).toLowerCase().replace(/\/+$/, '');
+  } catch { return ''; }
+ };
+ const featured = normalize(featuredSourceUrl);
+ if (!featured) return html;
+ return String(html || '').replace(/^\s*(?:(?:<p>\s*)|(?:<figure[^>]*>\s*))?<img\b([^>]*)>(?:\s*(?:<\/p>|<\/figure>))?\s*/i, (match, attrs) => {
+  const src = (attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i) || []).slice(1).find(Boolean) || '';
+  const image = normalize(src);
+  const sameImage = image && (image === featured || image.split('/').pop() === featured.split('/').pop());
+  return sameImage ? '' : match;
+ });
 }
 
 function paragraphizeLegacyImportedText(content = '') {
