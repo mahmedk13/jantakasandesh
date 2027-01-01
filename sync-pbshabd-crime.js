@@ -355,6 +355,7 @@ async function main() {
                     excerpt: story.description ? stripHtml(story.description).slice(0, 300) : '',
                     slug: baseSlug, status: 'publish', categories: [categoryIds[category] || 1359],
                     date: storyDate || new Date(), featured_image: uploadedMedia[0].ID,
+                    featured_image_url: uploadedMedia[0].URL,
                 });
                 totalImported++;
                 importedStories.push({ title: story.title, slug: post.slug || baseSlug, url: post.URL || post.url || '' });
