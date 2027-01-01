@@ -18,11 +18,12 @@ const SITE_URL = (process.env.WP_SITE_URL || 'https://voiceofkranti.com').replac
 const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360,  };
 async function publishToWordPress(article) {
  const base = generateSlug(article.heading);
- let slug = base, suffix = 1;
- while (await findPostBySlug(wpToken, slug)) {
-  suffix++; slug = base + '-' + suffix;
-  if (suffix > 20) throw new Error('Slug collision limit reached');
+ const existing = await findPostBySlug(wpToken, base);
+ if (existing) {
+  console.log('↪ RSS duplicate skipped:', article.heading, '(existing slug:', base + ')');
+  return { title: article.heading, slug: existing.slug || base, source: article.rssSource, url: existing.URL || existing.url || '', skipped: true, reason: 'existing_slug' };
  }
+ const slug = base;
  let featuredImage = null;
  const imageUrl = article.photos && article.photos[0];
  if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
@@ -505,7 +506,7 @@ async function fetchAndImportRSS() {
     });
 
     const stories=[];
-    for(const doc of dedupedCandidates){try{const result=await publishToWordPress(doc);stories.push(result);console.log('✔ WordPress RSS:',result.title);}catch(err){console.error('✗ RSS publish failed:',err.message);}}
+    for(const doc of dedupedCandidates){try{const result=await publishToWordPress(doc);if(result.skipped){console.log('↪ WordPress RSS duplicate skipped:',result.title);continue;}stories.push(result);console.log('✔ WordPress RSS:',result.title);}catch(err){console.error('✗ RSS publish failed:',err.message);}}
     console.log(`=== RSS import done: ${stories.length} published to WordPress ===`);
     return {count:stories.length,stories};
 }
