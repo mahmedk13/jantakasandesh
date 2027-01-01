@@ -549,6 +549,7 @@ async function importCandidates(candidates) {
             categories: [categoryId],
             date: article.date.toISOString(),
             featured_image: featuredImageId,
+            featured_image_url: media.URL,
         });
 
         const postUrl = post.URL || post.url || '';
