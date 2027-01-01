@@ -403,16 +403,18 @@ function removeLeadingFeaturedImage(html, featuredSourceUrl) {
 
 function decodeHtmlEntities(value = '') {
     let decoded = String(value || '');
-    const entities = {
+    const named = {
         amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'",
-        '#x27': "'", nbsp: ' '
+        nbsp: ' ', rsquo: '\u2019', lsquo: '\u2018', rdquo: '\u201d',
+        ldquo: '\u201c', ndash: '\u2013', mdash: '\u2014', hellip: '\u2026'
     };
-    // RSS feeds may double- or triple-encode markup. Decode only known entities,
-    // one layer at a time, so encoded markup becomes markup before sanitizing.
     for (let i = 0; i < 3; i++) {
-        const next = decoded.replace(/&(?:amp|lt|gt|quot|apos|#39|#x27|nbsp);/gi, entity => {
-            const key = entity.slice(1, -1).toLowerCase();
-            return entities[key] ?? entity;
+        const next = decoded.replace(/&(#x[0-9a-f]+|#\\d+|[a-z]+);/gi, (entity, key) => {
+            if (key[0] === '#') {
+                const code = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10);
+                return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+            }
+            return named[key.toLowerCase()] ?? entity;
         });
         if (next === decoded) break;
         decoded = next;
