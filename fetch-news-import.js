@@ -82,7 +82,7 @@ function pickImageUrl(value) {
     }
     if (typeof value === 'string') {
         const candidate = value.trim().replace(/&amp;/g, '&');
-        return /^https?:\\/\\//i.test(candidate) && /\\.(?:jpe?g|png|webp|gif)(?:[?#]|$)/i.test(candidate) ? candidate : '';
+        return /^https?:\/\//i.test(candidate) && /\.(?:jpe?g|png|webp|gif)(?:[?#]|$)/i.test(candidate) ? candidate : '';
     }
     if (typeof value === 'object') {
         const direct = value.url || value.href || value.src || value['@url'] || value.$?.url || value.$?.href || value.attrs?.url;
@@ -96,14 +96,14 @@ function pickImageUrl(value) {
 
 function extractImageFromHtml(html) {
     const source = String(html || '');
-    const tags = source.match(/<img\\b[^>]*>/gi) || [];
+    const tags = source.match(/<img\b[^>]*>/gi) || [];
     for (const tag of tags) {
         const attrs = {};
-        for (const match of tag.matchAll(/([\\w:-]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/g)) {
+        for (const match of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
             attrs[match[1].toLowerCase()] = (match[2] || match[3] || match[4] || '').replace(/&amp;/g, '&');
         }
         const candidates = [attrs.src, attrs['data-src'], attrs['data-original'], attrs['data-lazy-src']];
-        if (attrs.srcset) candidates.push(attrs.srcset.split(',')[0].trim().split(/\\s+/)[0]);
+        if (attrs.srcset) candidates.push(attrs.srcset.split(',')[0].trim().split(/\s+/)[0]);
         for (const candidate of candidates) {
             const url = pickImageUrl(candidate);
             if (url && !/(?:logo|icon|avatar|pixel|spacer|tracking)/i.test(url)) return url;
@@ -130,7 +130,7 @@ async function extractRssImage(item, sourceName, articleUrl) {
     // ABP and Bhaskar sometimes expose the story image on the article page
     // rather than in the RSS enclosure/media fields. Use the page's OG image
     // only as a fallback, never as a replacement for an explicit feed image.
-    if (/abp|bhaskar/i.test(String(sourceName || '')) && /^https?:\\/\\//i.test(String(articleUrl || ''))) {
+    if (/abp|bhaskar/i.test(String(sourceName || '')) && /^https?:\/\//i.test(String(articleUrl || ''))) {
         try {
             const response = await fetch(articleUrl, {
                 headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VoiceOfKrantiNewsBot/1.0)' },
@@ -138,11 +138,11 @@ async function extractRssImage(item, sourceName, articleUrl) {
             });
             if (response.ok) {
                 const page = await response.text();
-                const meta = page.match(/<meta[^>]+(?:property|name)=[\\\"'](?:og:image|twitter:image)[\\\"'][^>]+content=[\\\"']([^\\\"']+)[\\\"']/i)
-                    || page.match(/<meta[^>]+content=[\\\"']([^\\\"']+)[\\\"'][^>]+(?:property|name)=[\\\"'](?:og:image|twitter:image)[\\\"']/i);
+                const meta = page.match(/<meta[^>]+(?:property|name)=[\\"'](?:og:image|twitter:image)[\\"'][^>]+content=[\\"']([^\\"']+)[\\"']/i)
+                    || page.match(/<meta[^>]+content=[\\"']([^\\"']+)[\\"'][^>]+(?:property|name)=[\\"'](?:og:image|twitter:image)[\\"']/i);
                 if (meta?.[1]) {
                     const candidate = meta[1].replace(/&amp;/g, '&');
-                    if (/^https?:\\/\\//i.test(candidate)) return candidate;
+                    if (/^https?:\/\//i.test(candidate)) return candidate;
                 }
             }
         } catch (error) {
