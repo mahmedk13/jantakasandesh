@@ -91,7 +91,8 @@ async function migrateArticle(token, article, stats) {
     categories: [categoryId],
     status: 'publish',
     excerpt: String(article.content || '').replace(/[#*_\\n]/g, ' ').slice(0, 250),
-    featured_image: uploaded[0] ? uploaded[0].URL : undefined,
+    featured_image: uploaded[0] ? uploaded[0].ID : undefined,
+    featured_image_url: uploaded[0] ? uploaded[0].URL : undefined,
   });
   stats.published++;
   stats.imagesUploaded += uploaded.length;
