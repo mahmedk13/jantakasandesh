@@ -409,7 +409,7 @@ function decodeHtmlEntities(value = '') {
         ldquo: '\u201c', ndash: '\u2013', mdash: '\u2014', hellip: '\u2026'
     };
     for (let i = 0; i < 3; i++) {
-        const next = decoded.replace(/&(#x[0-9a-f]+|#\\d+|[a-z]+);/gi, (entity, key) => {
+        const next = decoded.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, key) => {
             if (key[0] === '#') {
                 const code = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10);
                 return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
