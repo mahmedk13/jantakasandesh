@@ -227,7 +227,8 @@ function getImageUrl(item) {
 }
 
 function categoryFor(title, content) {
-    const text = cleanText(`${title || ''} ${content || ''}`).toLowerCase();
+    // Classify from the headline only. Body text often contains unrelated crime/politics keywords.
+    const text = cleanText(String(title || '')).toLowerCase();
     const has = terms => terms.some(term => text.includes(term));
 
     // Specific editorial subjects take priority over geography.
@@ -476,20 +477,32 @@ async function importCandidates(candidates) {
             continue;
         }
 
-        let featuredImageId = null;
-        if (article.photos[0]) {
-            const imageUrl = await uploadImage(article.photos[0], `worldnews-bhopal-${Date.now()}-${index}.jpg`);
-            try {
-                const media = await wordpress.uploadMedia(token, imageUrl, `worldnews-bhopal-${Date.now()}-${index}.jpg`);
-                featuredImageId = media.ID;
-            } catch (error) {
-                console.warn(`WordPress image upload failed for "${article.heading}": ${error.message}`);
-            }
+        // A World News article must not be published without a WordPress-hosted
+        // featured image. Upload the provider image directly to WordPress so
+        // og:image never depends on an expiring/blocked third-party image host.
+        if (!article.photos[0]) {
+            console.warn(`Skipped "${article.heading}": World News API supplied no usable image; refusing an image-less publish.`);
+            continue;
+        }
+
+        const imageFileName = `vok-worldnews-${slug}-${Date.now()}-${index}.jpg`;
+        let media;
+        try {
+            media = await wordpress.uploadMedia(token, article.photos[0], imageFileName);
+        } catch (error) {
+            console.error(`Skipped "${article.heading}": WordPress featured-image upload failed: ${error.message}`);
+            continue;
+        }
+        const featuredImageId = Number(media.ID);
+        if (!Number.isInteger(featuredImageId) || featuredImageId <= 0 || !media.URL) {
+            console.error(`Skipped "${article.heading}": WordPress did not confirm a valid featured image ID and URL.`);
+            continue;
         }
 
         const categoryIds = {
             crime: 1365, rajniti: 1364, desh: 1362, videsh: 1363,
             khel: 1368, manoranjan: 1369, vyapar: 1367, rajya: 1359, bhopal: 1360,
+            indore: 1361, itihas: 1366, 'dharm-sanskriti': 1370, 'vishesh-report': 1371,
         };
         const categoryId = categoryIds[article.category] || categoryIds.desh;
         const post = await wordpress.createPost(token, {
@@ -500,14 +513,26 @@ async function importCandidates(candidates) {
             status: 'publish',
             categories: [categoryId],
             date: article.date.toISOString(),
-            featured_image: featuredImageId || undefined,
+            featured_image: featuredImageId,
         });
 
-        console.log(`Published to WordPress: ${article.heading} [${article.category}] ${post.URL || post.url || ''}`);
+        const postUrl = post.URL || post.url || '';
+        const responseImageId = Number(post.featured_image_ID || post.featured_image_id || 0);
+        if (responseImageId && responseImageId !== featuredImageId) {
+            throw new Error(`WordPress returned a different featured image for "${article.heading}" (expected ${featuredImageId}, got ${responseImageId}).`);
+        }
+        if (!postUrl) {
+            const saved = await wordpress.findPostBySlug(token, slug);
+            if (!saved || !(saved.featured_image || saved.featured_image_ID || saved.featured_image_id)) {
+                throw new Error(`WordPress did not confirm a published URL and featured image for "${article.heading}".`);
+            }
+        }
+
+        console.log(`Published to WordPress with verified media upload: ${article.heading} [${article.category}] image=${featuredImageId} ${postUrl}`);
         stories.push({
             title: post.title || article.heading,
             slug: post.slug || slug,
-            url: post.URL || post.url || '',
+            url: postUrl,
             source: article.rssSource,
             category: article.category,
         });
