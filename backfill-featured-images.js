@@ -3,7 +3,7 @@
 require('dotenv').config();
 const { getAccessToken } = require('./lib/wordpress');
 
-const SITE = (process.env.WP_SITE_URL || '').replace(/^https?:\\/\\//, '').replace(/\\/$/, '');
+const SITE = (process.env.WP_SITE_URL || '').trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').split('/')[0];
 const PAGE_SIZE = 100;
 const CONCURRENCY = 5;
 
