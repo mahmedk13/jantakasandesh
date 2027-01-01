@@ -37,7 +37,7 @@ async function publishToWordPress(article) {
     .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\\n');
  // The theme renders featured_media separately. Remove a matching leading RSS
  // image from the article body so the same photo is not displayed twice.
- if (featuredImage) html = removeLeadingFeaturedImage(html);
+ if (featuredImage && imageUrl) html = removeLeadingFeaturedImage(html, imageUrl);
  const sourceUrl = /^https?:\/\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
  const sourceName = String(article.rssSource || 'मूल स्रोत').trim();
  const attribution = sourceUrl
@@ -361,11 +361,24 @@ function sanitizeRichHtml(raw = '') {
     return html.trim();
 }
 
-function removeLeadingFeaturedImage(html) {
-    // RSS lead images are also uploaded as featured_media. The theme prints
-    // featured_media above the article, so remove the first leading body image
-    // when present. Keep all subsequent inline images.
-    return String(html || '').replace(/^\s*(?:(?:<p>\s*)|(?:<figure[^>]*>\s*))?<img\b[^>]*>(?:\s*(?:<\/p>|<\/figure>))?\s*/i, '');
+function removeLeadingFeaturedImage(html, featuredSourceUrl) {
+    const normalize = value => {
+        try {
+            const url = new URL(String(value || '').replace(/&amp;/g, '&'));
+            return { path: (url.hostname + url.pathname).toLowerCase().replace(/\\/+$/, ''), file: url.pathname.split('/').pop().toLowerCase() };
+        } catch { return { path: '', file: '' }; }
+    };
+    const featured = normalize(featuredSourceUrl);
+    if (!featured.path) return html;
+    let result = String(html || '').replace(/<img\\b[^>]*>/gi, tag => {
+        const match = tag.match(/\\bsrc\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/i);
+        const src = match ? (match[1] || match[2] || match[3] || '') : '';
+        const candidate = normalize(src);
+        return candidate.path && (candidate.path === featured.path || candidate.file === featured.file) ? '' : tag;
+    });
+    // Remove empty paragraph/figure wrappers left behind by a removed image.
+    result = result.replace(/<p>\\s*<\\/p>/gi, '').replace(/<figure[^>]*>\\s*<\\/figure>/gi, '');
+    return result;
 }
 
 function paragraphizeLegacyImportedText(content = '') {
