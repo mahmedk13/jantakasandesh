@@ -384,19 +384,19 @@ function removeLeadingFeaturedImage(html, featuredSourceUrl) {
     const normalize = value => {
         try {
             const url = new URL(String(value || '').replace(/&amp;/g, '&'));
-            return { path: (url.hostname + url.pathname).toLowerCase().replace(/\\/+$/, ''), file: url.pathname.split('/').pop().toLowerCase() };
+            return { path: (url.hostname + url.pathname).toLowerCase().replace(/\/+$/, ''), file: url.pathname.split('/').pop().toLowerCase() };
         } catch { return { path: '', file: '' }; }
     };
     const featured = normalize(featuredSourceUrl);
     if (!featured.path) return html;
-    let result = String(html || '').replace(/<img\\b[^>]*>/gi, tag => {
-        const match = tag.match(/\\bsrc\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/i);
+    let result = String(html || '').replace(/<img\b[^>]*>/gi, tag => {
+        const match = tag.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
         const src = match ? (match[1] || match[2] || match[3] || '') : '';
         const candidate = normalize(src);
         return candidate.path && (candidate.path === featured.path || candidate.file === featured.file) ? '' : tag;
     });
     // Remove empty paragraph/figure wrappers left behind by a removed image.
-    result = result.replace(/<p>\\s*<\\/p>/gi, '').replace(/<figure[^>]*>\\s*<\\/figure>/gi, '');
+    result = result.replace(/<(p|figure)\b[^>]*>\s*<\/\1>/gi, '');
     return result;
 }
 
