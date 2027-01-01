@@ -221,7 +221,7 @@ function mapRssCategory(rssCategories, title, defaultCategory) {
     // Strong subject signals first. Keep these specific so a passing word such
     // as "police", "minister" or "match" does not hijack unrelated headlines.
     const rules = [
-        [/\\b(cricket|football|hockey|tennis|badminton|wrestling|kabaddi|olympic|sports?)\\b|क्रिकेट|फुटबॉल|हॉकी|बैडमिंटन|कुश्ती|कबड्डी|ओलंपिक|खेल प्रतियोगिता|मैच में जीत|मैच जीता/i, 'khel'],
+        [/\b(cricket|football|hockey|tennis|badminton|wrestling|kabaddi|olympic|sports?)\b|क्रिकेट|फुटबॉल|हॉकी|बैडमिंटन|कुश्ती|कबड्डी|ओलंपिक|खेल प्रतियोगिता|मैच में जीत|मैच जीता/i, 'khel'],
         [/बॉलीवुड|फिल्म|सिनेमा|ओटीटी|वेब सीरीज|अभिनेता|अभिनेत्री|मनोरंजन|entertainment|bollywood|cinema|movie|actress|actor|web series/i, 'manoranjan'],
         [/शेयर बाजार|सेंसेक्स|निफ्टी|एमसीएलआर|ब्याज दर|बैंकिंग|बैंक ने|आरबीआई|rbi|gdp|inflation|stock market|business|economy|finance|budget|व्यापार|अर्थव्यवस्था|बिजनेस/i, 'vyapar'],
         [/इतिहास|पुरातत्व|विरासत|प्राचीन|histor(y|ical)|heritage|archaeolog/i, 'itihas'],
@@ -235,9 +235,9 @@ function mapRssCategory(rssCategories, title, defaultCategory) {
 
     // State/city routing after topic classification: MP city desks are separate
     // categories; other MP districts use Madhya Pradesh; other states use Desh.
-    if (/\\b(indore)\\b|इंदौर/i.test(t)) return 'indore';
-    if (/\\b(bhopal)\\b|भोपाल/i.test(t)) return 'bhopal';
-    if (/मध्य\\s*प्रदेश|मध्यप्रदेश|टीकमगढ़|ग्वालियर|जबलपुर|उज्जैन|रीवा|सागर|सतना|रतलाम|मंदसौर|भिंड|मुरैना|छतरपुर|देवास|विदिशा|शिवपुरी|नर्मदापुरम|बालाघाट|छिंदवाड़ा|सिंगरौली|खंडवा|खरगोन|गुना|सीधी|mp\\b|madhya pradesh/i.test(t)) return 'rajya';
+    if (/\b(indore)\b|इंदौर/i.test(t)) return 'indore';
+    if (/\b(bhopal)\b|भोपाल/i.test(t)) return 'bhopal';
+    if (/मध्य\s*प्रदेश|मध्यप्रदेश|टीकमगढ़|ग्वालियर|जबलपुर|उज्जैन|रीवा|सागर|सतना|रतलाम|मंदसौर|भिंड|मुरैना|छतरपुर|देवास|विदिशा|शिवपुरी|नर्मदापुरम|बालाघाट|छिंदवाड़ा|सिंगरौली|खंडवा|खरगोन|गुना|सीधी|mp\b|madhya pradesh/i.test(t)) return 'rajya';
 
     // Map explicit RSS section labels to the site's real taxonomy slugs.
     const source = (rssCategories || []).map(x => String(x || '').toLowerCase().trim()).join(' ');
