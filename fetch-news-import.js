@@ -73,6 +73,85 @@ const RSS_SOURCES = [
     { name: 'MP Breaking News', url: 'https://www.mpbreakingnews.in/feed', defaultCategory: 'rajya', fullContent: true, minBodyChars: 800 },
 ];
 
+
+function pickImageUrl(value) {
+    if (!value) return '';
+    if (Array.isArray(value)) {
+        for (const entry of value) { const found = pickImageUrl(entry); if (found) return found; }
+        return '';
+    }
+    if (typeof value === 'string') {
+        const candidate = value.trim().replace(/&amp;/g, '&');
+        return /^https?:\\/\\//i.test(candidate) && /\\.(?:jpe?g|png|webp|gif)(?:[?#]|$)/i.test(candidate) ? candidate : '';
+    }
+    if (typeof value === 'object') {
+        const direct = value.url || value.href || value.src || value['@url'] || value.$?.url || value.$?.href || value.attrs?.url;
+        if (direct) { const found = pickImageUrl(direct); if (found) return found; }
+        for (const [key, child] of Object.entries(value)) {
+            if (/^(?:url|href|src|image|thumbnail|content)$/i.test(key)) { const found = pickImageUrl(child); if (found) return found; }
+        }
+    }
+    return '';
+}
+
+function extractImageFromHtml(html) {
+    const source = String(html || '');
+    const tags = source.match(/<img\\b[^>]*>/gi) || [];
+    for (const tag of tags) {
+        const attrs = {};
+        for (const match of tag.matchAll(/([\\w:-]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/g)) {
+            attrs[match[1].toLowerCase()] = (match[2] || match[3] || match[4] || '').replace(/&amp;/g, '&');
+        }
+        const candidates = [attrs.src, attrs['data-src'], attrs['data-original'], attrs['data-lazy-src']];
+        if (attrs.srcset) candidates.push(attrs.srcset.split(',')[0].trim().split(/\\s+/)[0]);
+        for (const candidate of candidates) {
+            const url = pickImageUrl(candidate);
+            if (url && !/(?:logo|icon|avatar|pixel|spacer|tracking)/i.test(url)) return url;
+        }
+    }
+    return '';
+}
+
+async function extractRssImage(item, sourceName, articleUrl) {
+    const mediaFields = [
+        item.enclosure, item['media:content'], item['media:thumbnail'],
+        item['media:group'], item.image, item['itunes:image']
+    ];
+    for (const field of mediaFields) {
+        const url = pickImageUrl(field);
+        if (url) return url;
+    }
+    const htmlFields = [item.content, item['content:encoded'], item.summary, item.description];
+    for (const field of htmlFields) {
+        const url = extractImageFromHtml(field);
+        if (url) return url;
+    }
+
+    // ABP and Bhaskar sometimes expose the story image on the article page
+    // rather than in the RSS enclosure/media fields. Use the page's OG image
+    // only as a fallback, never as a replacement for an explicit feed image.
+    if (/abp|bhaskar/i.test(String(sourceName || '')) && /^https?:\\/\\//i.test(String(articleUrl || ''))) {
+        try {
+            const response = await fetch(articleUrl, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VoiceOfKrantiNewsBot/1.0)' },
+                signal: AbortSignal.timeout(10000)
+            });
+            if (response.ok) {
+                const page = await response.text();
+                const meta = page.match(/<meta[^>]+(?:property|name)=[\\\"'](?:og:image|twitter:image)[\\\"'][^>]+content=[\\\"']([^\\\"']+)[\\\"']/i)
+                    || page.match(/<meta[^>]+content=[\\\"']([^\\\"']+)[\\\"'][^>]+(?:property|name)=[\\\"'](?:og:image|twitter:image)[\\\"']/i);
+                if (meta?.[1]) {
+                    const candidate = meta[1].replace(/&amp;/g, '&');
+                    if (/^https?:\\/\\//i.test(candidate)) return candidate;
+                }
+            }
+        } catch (error) {
+            console.warn('RSS article image fallback failed:', sourceName, error.message);
+        }
+    }
+    return null;
+}
+
 const BLOCKED_DOMAINS = ['khulasaonline.com'];
 const isBlockedDomain = (url) => url && BLOCKED_DOMAINS.some(d => url.includes(d));
 
@@ -388,10 +467,7 @@ async function fetchAndImportRSS() {
             const itemDate = item.pubDate ? new Date(item.pubDate) : new Date();
             if (itemDate < threeDaysAgo) continue;
 
-            let photo = null;
-            if (item.enclosure?.url) photo = item.enclosure.url;
-            else if (item['media:content']?.['$']?.url) photo = item['media:content']['$'].url;
-            else if (item['media:thumbnail']?.['$']?.url) photo = item['media:thumbnail']['$'].url;
+            const photo = await extractRssImage(item, source.name, link);
 
             const pubDate = itemDate;
             const rawContent = item.content || item.contentSnippet || item.summary || item.title || '';
