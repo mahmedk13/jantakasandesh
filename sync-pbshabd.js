@@ -499,6 +499,7 @@ async function main() {
                 categories: [categoryId],
                 date: parsePbDate(story.created_at_src) || parsePbDate(story.created_at) || new Date(),
                 featured_image: uploadedMedia[0].ID,
+                featured_image_url: uploadedMedia[0].URL,
             });
 
             totalImported++;
