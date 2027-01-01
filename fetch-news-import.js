@@ -37,7 +37,7 @@ async function publishToWordPress(article) {
     .map(p => p.startsWith('## ') ? '<h2>' + escapeHtml(p.slice(3)) + '</h2>' : '<p>' + escapeHtml(p) + '</p>').join('\\n');
  // The theme renders featured_media separately. Remove a matching leading RSS
  // image from the article body so the same photo is not displayed twice.
- if (featuredImage && imageUrl) html = removeLeadingFeaturedImage(html, imageUrl);
+ if (featuredImage) html = removeLeadingFeaturedImage(html);
  const sourceUrl = /^https?:\/\//i.test(String(article.rssLink || '')) ? String(article.rssLink).trim() : '';
  const sourceName = String(article.rssSource || 'मूल स्रोत').trim();
  const attribution = sourceUrl
@@ -215,26 +215,30 @@ const CATEGORY_MAP = {
     'history': 'itihas', 'heritage': 'itihas', 'ancient': 'itihas', 'historical': 'itihas',
 };
 
-function mapRssCategory(rssCategories, title, defaultCategory, content) {
-    if (title) {
-        const lowerTitle = title.toLowerCase();
-        for (const [key, value] of Object.entries(CATEGORY_MAP)) {
-            if (lowerTitle.includes(key)) return value;
-        }
+function mapRssCategory(rssCategories, title, defaultCategory) {
+    const lowerTitle = String(title || '').toLowerCase();
+
+    // Classify from the headline first. Never infer a section from body text:
+    // a crime keyword buried in a long RSS description can misclassify an
+    // unrelated local-service/community story.
+    for (const [key, value] of Object.entries(CATEGORY_MAP)) {
+        if (lowerTitle.includes(key)) return value;
     }
-    if (content) {
-        const lowerContent = content.toLowerCase();
-        for (const [key, value] of Object.entries(CATEGORY_MAP)) {
-            if (lowerContent.includes(key)) return value;
-        }
+
+    // Explicit Madhya Pradesh locations in the headline belong to the state
+    // section unless a stronger topical headline match above already applied.
+    if (/मध्य\s*प्रदेश|मध्यप्रदेश|टीकमगढ़|भोपाल|इंदौर|ग्वालियर|जबलपुर|उज्जैन|रीवा|सागर|सतना|रतलाम|मंदसौर|भिंड|मुरैना|छतरपुर|देवास|विदिशा|शिवपुरी|नर्मदापुरम|मध्य प्रदेश|madhya pradesh|tikamgarh|bhopal|indore|gwalior|ujjain/i.test(lowerTitle)) {
+        return 'rajya';
     }
+
+    // Use a source category only when the headline did not identify a topic.
     for (const cat of (rssCategories || [])) {
-        const lower = (cat || '').toLowerCase().trim();
+        const lower = String(cat || '').toLowerCase().trim();
         for (const [key, value] of Object.entries(CATEGORY_MAP)) {
-            if (lower.includes(key)) return value;
+            if (lower === key || lower.includes(key)) return value;
         }
     }
-    return defaultCategory === 'desh' ? 'rajya' : defaultCategory;
+    return defaultCategory === 'desh' ? 'rajya' : (defaultCategory || 'desh');
 }
 
 const STATE_MAP = {
@@ -357,21 +361,11 @@ function sanitizeRichHtml(raw = '') {
     return html.trim();
 }
 
-function removeLeadingFeaturedImage(html, featuredSourceUrl) {
- const normalize = value => {
-  try {
-   const url = new URL(String(value || ''));
-   return (url.hostname + url.pathname).toLowerCase().replace(/\/+$/, '');
-  } catch { return ''; }
- };
- const featured = normalize(featuredSourceUrl);
- if (!featured) return html;
- return String(html || '').replace(/^\s*(?:(?:<p>\s*)|(?:<figure[^>]*>\s*))?<img\b([^>]*)>(?:\s*(?:<\/p>|<\/figure>))?\s*/i, (match, attrs) => {
-  const src = (attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i) || []).slice(1).find(Boolean) || '';
-  const image = normalize(src);
-  const sameImage = image && (image === featured || image.split('/').pop() === featured.split('/').pop());
-  return sameImage ? '' : match;
- });
+function removeLeadingFeaturedImage(html) {
+    // RSS lead images are also uploaded as featured_media. The theme prints
+    // featured_media above the article, so remove the first leading body image
+    // when present. Keep all subsequent inline images.
+    return String(html || '').replace(/^\s*(?:(?:<p>\s*)|(?:<figure[^>]*>\s*))?<img\b[^>]*>(?:\s*(?:<\/p>|<\/figure>))?\s*/i, '');
 }
 
 function paragraphizeLegacyImportedText(content = '') {
