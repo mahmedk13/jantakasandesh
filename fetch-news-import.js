@@ -719,8 +719,10 @@ async function fetchFromNewsDataAPI() {
     const stories = [];
 
     const requests = [
-        { url: `https://newsdata.io/api/1/news?apikey=${apiKey}&language=hi&country=in&category=top,politics,crime`, label: 'top/politics/crime' },
-        { url: `https://newsdata.io/api/1/news?apikey=${apiKey}&language=hi&country=in&category=world`, label: 'world' },
+        // Domestic Hindi coverage stays restricted to Indian publishers.
+        { url: `https://newsdata.io/api/1/news?apikey=${apiKey}&language=hi&country=in&category=top,politics,crime`, label: 'top/politics/crime', defaultCategory: 'desh' },
+        // International/world coverage must not be restricted to country=in.
+        { url: `https://newsdata.io/api/1/news?apikey=${apiKey}&language=hi&category=world`, label: 'world-international', defaultCategory: 'videsh' },
     ];
 
     for (const req of requests) {
@@ -756,8 +758,10 @@ async function fetchFromNewsDataAPI() {
                 if (!content.trim() || plainBodyCharCount(content) < MIN_IMPORTED_BODY_CHARS) continue;
 
                 const apiCat = (item.category && item.category[0]) ? item.category[0].toLowerCase() : 'top';
-                let category = NEWSDATA_CATEGORY_MAP[apiCat] || 'desh';
-                category = mapRssCategory(item.category || [], item.title, category, content);
+                let category = req.defaultCategory || NEWSDATA_CATEGORY_MAP[apiCat] || 'desh';
+                if (req.defaultCategory !== 'videsh') {
+                    category = mapRssCategory(item.category || [], item.title, category, content);
+                }
 
                 const newsData = {
                     heading:       item.title.trim(),
