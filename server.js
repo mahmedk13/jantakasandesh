@@ -2783,10 +2783,9 @@ app.get('/news/:slug', async (req, res) => {
                 ? article.photos[0]
                 : (article.photo || null);
             // Force JPEG at 1200×630 so WhatsApp/FB scraper gets a compatible image.
-            const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-            const fallbackOgImage = cloudName
-                ? `https://res.cloudinary.com/${cloudName}/image/fetch/f_jpg,q_auto,w_1200,h_630,c_fill/${encodeURIComponent('https://voiceofkranti.com/og-banner.svg')}`
-                : 'https://voiceofkranti.com/og-banner.svg';
+            // WhatsApp and Facebook link-preview crawlers are not reliable with SVG
+            // og:image URLs. Use the shared, publicly hosted raster JPEG fallback.
+            const fallbackOgImage = DEFAULT_PHOTO_URL;
             const image = rawImage
                 ? (rawImage.includes('res.cloudinary.com') && rawImage.includes('/upload/')
                     ? rawImage.replace('/upload/', '/upload/f_jpg,q_auto,w_1200,h_630,c_fill/')
@@ -4396,7 +4395,8 @@ app.post('/api/news', requireAuth, uploadPhotos, async (req, res) => {
             ...(req.body.rssSource ? { rssSource: req.body.rssSource.trim() } : {}),
             ...(req.body.rssLink ? { rssLink: req.body.rssLink.trim() } : {}),
             isAiScraped: req.body.isAiScraped === 'true',
-            photos,
+            // Always persist a crawlable raster image for social previews, even when the editor omits a photo.
+            photos: photos.length ? photos : [DEFAULT_PHOTO_URL],
             date: new Date(),
             views: 0,
             isPermanent: req.body.isPermanent === 'true',
