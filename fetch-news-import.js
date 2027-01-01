@@ -31,6 +31,10 @@ async function publishToWordPress(article) {
   try { const media = await uploadMedia(wpToken, imageUrl, 'vok-' + slug + '.jpg'); featuredImage = media.ID || null; uploadedMediaUrl = media.URL || ''; }
   catch (err) { console.warn('Image upload failed:', err.message); }
  }
+ if (!featuredImage || !uploadedMediaUrl) {
+  console.warn('RSS/API article skipped: no confirmed WordPress featured image:', article.heading);
+  return { title: article.heading, slug, source: article.rssSource, url: '', skipped: true, reason: 'featured_image_unavailable' };
+ }
  const plain = String(article.content || '').replace(/\r/g, '');
  let html = /<(?:p|div|br|strong|b|em|i|ul|ol|li|blockquote|h[1-6]|a|img)\\b/i.test(plain)
   ? sanitizeRichHtml(plain)
