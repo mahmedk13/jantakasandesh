@@ -460,6 +460,41 @@ function toWordPressHtml(value) {
         .join('\n');
 }
 
+async function verifyPublicOgImage(postUrl, expectedImageUrl) {
+    if (!postUrl || !expectedImageUrl) throw new Error('Cannot verify WhatsApp preview without a public post URL and image URL.');
+    const expectedFile = (() => {
+        try { return new URL(expectedImageUrl).pathname.split('/').pop().toLowerCase(); }
+        catch { return ''; }
+    })();
+    if (!expectedFile) throw new Error('Featured image URL is invalid.');
+
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const response = await fetch(postUrl, {
+                headers: {
+                    'User-Agent': 'WhatsApp/2.0 (compatible; VoiceOfKrantiPreviewCheck/1.0)',
+                    Accept: 'text/html',
+                },
+                signal: AbortSignal.timeout(20000),
+            });
+            if (!response.ok) throw new Error(`Public article returned HTTP ${response.status}.`);
+            const html = await response.text();
+            const match = html.match(/<meta\\b(?=[^>]*\\bproperty=["']og:image["'])(?=[^>]*\\bcontent=["']([^"']+)["'])[^>]*>/i)
+                || html.match(/<meta\\b(?=[^>]*\\bcontent=["']([^"']+)["'])(?=[^>]*\\bproperty=["']og:image["'])[^>]*>/i);
+            const imageUrl = match?.[1] || '';
+            let actualFile = '';
+            try { actualFile = new URL(imageUrl, postUrl).pathname.split('/').pop().toLowerCase(); } catch {}
+            if (actualFile === expectedFile) return imageUrl;
+            throw new Error(`Public og:image did not match uploaded image (expected ${expectedFile}, got ${actualFile || 'missing'}).`);
+        } catch (error) {
+            lastError = error;
+            if (attempt < 3) await delay(2500 * attempt);
+        }
+    }
+    throw new Error(`WhatsApp preview image verification failed for ${postUrl}: ${lastError?.message || 'unknown error'}`);
+}
+
 async function importCandidates(candidates) {
     const token = await wordpress.getAccessToken();
     const cleaned = 0;
@@ -528,7 +563,8 @@ async function importCandidates(candidates) {
             }
         }
 
-        console.log(`Published to WordPress with verified media upload: ${article.heading} [${article.category}] image=${featuredImageId} ${postUrl}`);
+        const previewImageUrl = await verifyPublicOgImage(postUrl, media.URL);
+        console.log(`Published to WordPress with verified WhatsApp og:image: ${article.heading} [${article.category}] image=${featuredImageId} ${previewImageUrl}`);
         stories.push({
             title: post.title || article.heading,
             slug: post.slug || slug,
