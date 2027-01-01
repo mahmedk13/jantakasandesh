@@ -3,7 +3,7 @@
 require('dotenv').config();
 const { getAccessToken } = require('./lib/wordpress');
 
-const SITE = (process.env.WP_SITE_URL || '').replace(/^https?:\\/\\//, '').replace(/\\/$/, '');
+const SITE = (process.env.WP_SITE_URL || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
 const DEFAULT_IMAGE_ID = Number(process.env.DEFAULT_NEWS_FEATURED_IMAGE_ID || 2068);
 const PAGE_SIZE = 100;
 const CONCURRENCY = 5;
