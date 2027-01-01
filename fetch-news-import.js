@@ -281,13 +281,13 @@ function removeLeadingFeaturedImage(html, featuredSourceUrl) {
  const normalize = value => {
   try {
    const url = new URL(String(value || ''));
-   return (url.hostname + url.pathname).toLowerCase().replace(/\\/+$/, '');
+   return (url.hostname + url.pathname).toLowerCase().replace(/\/+$/, '');
   } catch { return ''; }
  };
  const featured = normalize(featuredSourceUrl);
  if (!featured) return html;
- return String(html || '').replace(/^\\s*(?:(?:<p>\\s*)|(?:<figure[^>]*>\\s*))?<img\\b([^>]*)>(?:\\s*(?:<\\/p>|<\\/figure>))?\\s*/i, (match, attrs) => {
-  const src = (attrs.match(/\\bsrc\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/i) || []).slice(1).find(Boolean) || '';
+ return String(html || '').replace(/^\s*(?:(?:<p>\s*)|(?:<figure[^>]*>\s*))?<img\b([^>]*)>(?:\s*(?:<\/p>|<\/figure>))?\s*/i, (match, attrs) => {
+  const src = (attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i) || []).slice(1).find(Boolean) || '';
   const image = normalize(src);
   const sameImage = image && (image === featured || image.split('/').pop() === featured.split('/').pop());
   return sameImage ? '' : match;
