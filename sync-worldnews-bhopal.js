@@ -480,8 +480,8 @@ async function verifyPublicOgImage(postUrl, expectedImageUrl) {
             });
             if (!response.ok) throw new Error(`Public article returned HTTP ${response.status}.`);
             const html = await response.text();
-            const match = html.match(/<meta\\b(?=[^>]*\\bproperty=["']og:image["'])(?=[^>]*\\bcontent=["']([^"']+)["'])[^>]*>/i)
-                || html.match(/<meta\\b(?=[^>]*\\bcontent=["']([^"']+)["'])(?=[^>]*\\bproperty=["']og:image["'])[^>]*>/i);
+            const match = html.match(/<meta\b(?=[^>]*\bproperty=["']og:image["'])(?=[^>]*\bcontent=["']([^"']+)["'])[^>]*>/i)
+                || html.match(/<meta\b(?=[^>]*\bcontent=["']([^"']+)["'])(?=[^>]*\bproperty=["']og:image["'])[^>]*>/i);
             const imageUrl = match?.[1] || '';
             let actualFile = '';
             try { actualFile = new URL(imageUrl, postUrl).pathname.split('/').pop().toLowerCase(); } catch {}
