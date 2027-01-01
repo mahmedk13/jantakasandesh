@@ -15,7 +15,7 @@ const { getAccessToken, findPostBySlug, createPost, uploadMedia } = require('./l
 const { generateSlug } = require('./models/News');
 let wpToken = null;
 const SITE_URL = (process.env.WP_SITE_URL || 'https://voiceofkranti.com').replace(/\/$/, '');
-const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360,  };
+const CATEGORY_IDS = { desh:1362, rajniti:1364, crime:1365, videsh:1363, khel:1368, manoranjan:1369, vyapar:1367, rajya:1359, bhopal:1360, indore:1361, itihas:1366, 'dharm-sanskriti':1370, 'vishesh-report':1371 };
 async function publishToWordPress(article) {
  const base = generateSlug(article.heading);
  const existing = await findPostBySlug(wpToken, base);
@@ -216,29 +216,43 @@ const CATEGORY_MAP = {
 };
 
 function mapRssCategory(rssCategories, title, defaultCategory) {
-    const lowerTitle = String(title || '').toLowerCase();
+    const t = String(title || '').toLowerCase();
 
-    // Classify from the headline first. Never infer a section from body text:
-    // a crime keyword buried in a long RSS description can misclassify an
-    // unrelated local-service/community story.
-    for (const [key, value] of Object.entries(CATEGORY_MAP)) {
-        if (lowerTitle.includes(key)) return value;
-    }
+    // Strong subject signals first. Keep these specific so a passing word such
+    // as "police", "minister" or "match" does not hijack unrelated headlines.
+    const rules = [
+        [/\\b(cricket|football|hockey|tennis|badminton|wrestling|kabaddi|olympic|sports?)\\b|क्रिकेट|फुटबॉल|हॉकी|बैडमिंटन|कुश्ती|कबड्डी|ओलंपिक|खेल प्रतियोगिता|मैच में जीत|मैच जीता/i, 'khel'],
+        [/बॉलीवुड|फिल्म|सिनेमा|ओटीटी|वेब सीरीज|अभिनेता|अभिनेत्री|मनोरंजन|entertainment|bollywood|cinema|movie|actress|actor|web series/i, 'manoranjan'],
+        [/शेयर बाजार|सेंसेक्स|निफ्टी|एमसीएलआर|ब्याज दर|बैंकिंग|बैंक ने|आरबीआई|rbi|gdp|inflation|stock market|business|economy|finance|budget|व्यापार|अर्थव्यवस्था|बिजनेस/i, 'vyapar'],
+        [/इतिहास|पुरातत्व|विरासत|प्राचीन|histor(y|ical)|heritage|archaeolog/i, 'itihas'],
+        [/मंदिर|मस्जिद|गुरुद्वारा|चर्च|धाम|तीर्थ|पूजा|धार्मिक|आस्था|त्योहार|धर्म|संस्कृति|religion|temple|festival/i, 'dharm-sanskriti'],
+        [/हत्या|कत्ल|मर्डर|दुष्कर्म|बलात्कार|रेप|अपहरण|चोरी|डकैती|लूट|फायरिंग|गोलीबारी|सट्टा|ठगी|धोखाधड़ी|तस्करी|गिरफ्तार|आरोपी|मामले में केस|crime|murder|rape|theft|robbery|fraud|scam|kidnap|arrested|firing/i, 'crime'],
+        [/चुनाव|विधानसभा|लोकसभा|राज्यसभा|संसद|भाजपा|कांग्रेस|सपा|बसपा|आप पार्टी|राजनीति|गठबंधन|विपक्ष|सियासी|politics|election|parliament|bjp|congress|political/i, 'rajniti'],
+        [/अमेरिका|चीन|पाकिस्तान|रूस|यूक्रेन|इजराइल|ईरान|सीरिया|अफगानिस्तान|बांग्लादेश|नेपाल|श्रीलंका|सऊदी|दुबई|यूएई|तुर्किए|विदेश|world|international|america|china|pakistan|russia|ukraine|israel|iran|trump|nato|japan|germany|france|canada/i, 'videsh'],
+        [/प्रधानमंत्री|पीएम मोदी|राष्ट्रपति|केंद्रीय मंत्रिमंडल|केंद्र सरकार|सुप्रीम कोर्ट|सर्वोच्च न्यायालय|नीति आयोग|गृह मंत्रालय|रक्षा मंत्रालय|विदेश मंत्रालय|वित्त मंत्रालय|prime minister|pm modi|president|union cabinet|central government|supreme court|niti aayog/i, 'desh']
+    ];
+    for (const [pattern, category] of rules) if (pattern.test(t)) return category;
 
-    // Explicit Madhya Pradesh locations in the headline belong to the state
-    // section unless a stronger topical headline match above already applied.
-    if (/मध्य\s*प्रदेश|मध्यप्रदेश|टीकमगढ़|भोपाल|इंदौर|ग्वालियर|जबलपुर|उज्जैन|रीवा|सागर|सतना|रतलाम|मंदसौर|भिंड|मुरैना|छतरपुर|देवास|विदिशा|शिवपुरी|नर्मदापुरम|मध्य प्रदेश|madhya pradesh|tikamgarh|bhopal|indore|gwalior|ujjain/i.test(lowerTitle)) {
-        return 'rajya';
-    }
+    // State/city routing after topic classification: MP city desks are separate
+    // categories; other MP districts use Madhya Pradesh; other states use Desh.
+    if (/\\b(indore)\\b|इंदौर/i.test(t)) return 'indore';
+    if (/\\b(bhopal)\\b|भोपाल/i.test(t)) return 'bhopal';
+    if (/मध्य\\s*प्रदेश|मध्यप्रदेश|टीकमगढ़|ग्वालियर|जबलपुर|उज्जैन|रीवा|सागर|सतना|रतलाम|मंदसौर|भिंड|मुरैना|छतरपुर|देवास|विदिशा|शिवपुरी|नर्मदापुरम|बालाघाट|छिंदवाड़ा|सिंगरौली|खंडवा|खरगोन|गुना|सीधी|mp\\b|madhya pradesh/i.test(t)) return 'rajya';
 
-    // Use a source category only when the headline did not identify a topic.
-    for (const cat of (rssCategories || [])) {
-        const lower = String(cat || '').toLowerCase().trim();
-        for (const [key, value] of Object.entries(CATEGORY_MAP)) {
-            if (lower === key || lower.includes(key)) return value;
-        }
-    }
-    return defaultCategory === 'desh' ? 'rajya' : (defaultCategory || 'desh');
+    // Map explicit RSS section labels to the site's real taxonomy slugs.
+    const source = (rssCategories || []).map(x => String(x || '').toLowerCase().trim()).join(' ');
+    const sourceRules = [
+        [/crime|अपराध/i, 'crime'], [/sport|खेल/i, 'khel'],
+        [/business|finance|व्यापार|बिजनेस/i, 'vyapar'],
+        [/entertainment|मनोरंजन/i, 'manoranjan'],
+        [/politic|राजनीति/i, 'rajniti'], [/world|international|विदेश/i, 'videsh'],
+        [/history|इतिहास/i, 'itihas'], [/religion|धर्म|संस्कृति/i, 'dharm-sanskriti'],
+        [/national|india|देश/i, 'desh']
+    ];
+    for (const [pattern, category] of sourceRules) if (pattern.test(source)) return category;
+
+    const allowed = new Set(Object.keys(CATEGORY_IDS));
+    return allowed.has(defaultCategory) ? defaultCategory : 'desh';
 }
 
 const STATE_MAP = {
