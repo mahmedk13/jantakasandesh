@@ -272,17 +272,17 @@ async function main() {
         { page: 2, state: '', pbCatId: '', search: 'भोपाल', label: 'Bhopal pg2' },
         { page: 3, state: '', pbCatId: '', search: 'भोपाल', label: 'Bhopal pg3' },
         { page: 4, state: '', pbCatId: '', search: 'भोपाल', label: 'Bhopal pg4' },
-        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: 'MADHYA PRADESH', pbCatId: '', search: kw, label: \`MP "\${kw}"\` })),
-        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: '', pbCatId: '', search: \`भोपाल \${kw}\`, label: \`Bhopal "\${kw}"\` })),
+        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: 'MADHYA PRADESH', pbCatId: '', search: kw, label: `MP "${kw}"` })),
+        ...CRIME_KEYWORDS.map(kw => ({ page: 1, state: '', pbCatId: '', search: `भोपाल ${kw}`, label: `Bhopal "${kw}"` })),
     ];
 
     for (const { page, state, pbCatId, search, label } of fetchPlan) {
-        console.log(\`📄 Fetching [\${label}]…\`);
+        console.log(`📄 Fetching [${label}]…`);
         let json;
         try { json = await fetchPage(cookies, page, state, pbCatId, search); }
-        catch (e) { console.warn(\`  ⚠️ Skipping [\${label}] — fetch failed: \${e.message}\`); continue; }
+        catch (e) { console.warn(`  ⚠️ Skipping [${label}] — fetch failed: ${e.message}`); continue; }
         const stories = json.data || [];
-        if (!stories.length) { console.log(\`  No stories for [\${label}]\`); continue; }
+        if (!stories.length) { console.log(`  No stories for [${label}]`); continue; }
         const sourceHint = pbCatId === CRIME_CATEGORY_ID ? 'crime' : 'bhopal';
         let importable = 0, dups = 0;
 
@@ -297,11 +297,11 @@ async function main() {
 
                 const baseSlug = generateSlug(story.title);
                 const existing = await findPostBySlug(wpToken, baseSlug);
-                if (existing && existing.ID) { dups++; console.log(\`  ↪ Already on WordPress: \${baseSlug}\`); continue; }
+                if (existing && existing.ID) { dups++; console.log(`  ↪ Already on WordPress: ${baseSlug}`); continue; }
 
                 const storyDate = parsePbDate(story.created_at_src) || parsePbDate(story.created_at);
                 if (storyDate && Date.now() - storyDate.getTime() > 24 * 60 * 60 * 1000) {
-                    console.log(\`  ⏭ Old (\${storyDate.toISOString().slice(0,10)}): \${story.title.substring(0, 50)}\`);
+                    console.log(`  ⏭ Old (${storyDate.toISOString().slice(0,10)}): ${story.title.substring(0, 50)}`);
                     dups++; continue;
                 }
                 const raw = stripHtml(story.story_intro_line);
@@ -310,7 +310,7 @@ async function main() {
                 if (!content) continue;
                 const plainLen = content.replace(/\s+/g, ' ').trim().length;
                 if (plainLen < 800) {
-                    console.log(\`  ⏭ Too short (\${plainLen} chars): \${story.title.substring(0, 50)}\`);
+                    console.log(`  ⏭ Too short (${plainLen} chars): ${story.title.substring(0, 50)}`);
                     dups++; continue;
                 }
 
@@ -321,7 +321,7 @@ async function main() {
                         const s3Url = await getImageUrl(cookies, imgMedia.media_id, imgMedia.extention);
                         if (!s3Url) throw new Error('PB SHABD image URL unavailable');
                         const source = await fetch(s3Url, { signal: AbortSignal.timeout(20000) });
-                        if (!source.ok) throw new Error(\`PB image download HTTP \${source.status}\`);
+                        if (!source.ok) throw new Error(`PB image download HTTP ${source.status}`);
                         const type = source.headers.get('content-type') || 'image/jpeg';
                         if (!type.startsWith('image/')) throw new Error('PB media URL did not return an image');
                         const input = Buffer.from(await source.arrayBuffer());
@@ -329,15 +329,15 @@ async function main() {
                             .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
                             .jpeg({ quality: 85, mozjpeg: true }).toBuffer().catch(() => input);
                         const media = await uploadMediaBuffer(wpToken, compressed,
-                            \`pbshabd-crime-\${story.story_id}-\${imgMedia.media_id}.jpg\`, 'image/jpeg');
+                            `pbshabd-crime-${story.story_id}-${imgMedia.media_id}.jpg`, 'image/jpeg');
                         uploadedMedia.push(media);
                     } catch (imageError) {
                         totalImageFailures++;
-                        console.warn(\`  ⚠️ Image failed for \${story.title.substring(0, 45)}: \${imageError.message}\`);
+                        console.warn(`  ⚠️ Image failed for ${story.title.substring(0, 45)}: ${imageError.message}`);
                     }
                 }
                 if (!uploadedMedia.length) {
-                    console.log(\`  ⏭ No WordPress photo: \${story.title.substring(0, 50)}\`);
+                    console.log(`  ⏭ No WordPress photo: ${story.title.substring(0, 50)}`);
                     dups++; continue;
                 }
 
@@ -359,15 +359,15 @@ async function main() {
                 });
                 totalImported++;
                 importedStories.push({ title: story.title, slug: post.slug || baseSlug, url: post.URL || post.url || '' });
-                console.log(\`  ✔ [\${story.news_type}] Published to WordPress: \${story.title.substring(0, 60)} (WP #\${post.ID})\`);
+                console.log(`  ✔ [${story.news_type}] Published to WordPress: ${story.title.substring(0, 60)} (WP #${post.ID})`);
             } catch (e) {
-                console.warn(\`  ⚠️ Skipping story (\${(story.title || '').substring(0, 50)}): \${e.message}\`);
+                console.warn(`  ⚠️ Skipping story (${(story.title || '').substring(0, 50)}): ${e.message}`);
             }
         }
         totalSkipped += dups;
-        if (importable > 0 && dups === importable) console.log(\`  All importable stories already on WordPress for [\${label}]\`);
+        if (importable > 0 && dups === importable) console.log(`  All importable stories already on WordPress for [${label}]`);
     }
-    console.log(\`\\n✅ Done: \${totalImported} published to WordPress, \${totalSkipped} already existed, \${totalImageFailures} image failures.\`);
+    console.log(`\\n✅ Done: ${totalImported} published to WordPress, ${totalSkipped} already existed, ${totalImageFailures} image failures.`);
     await sendReport({ imported: totalImported, skipped: totalSkipped, stories: importedStories, error: null });
 }
 main().catch(async err => {
