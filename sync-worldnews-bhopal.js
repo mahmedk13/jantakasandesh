@@ -416,6 +416,11 @@ function buildCandidates(items, dateKey) {
         const text = typeof item.text === 'string' ? item.text : '';
         const content = buildArticleContent(summary, text, heading);
         if (!content) continue;
+        const plainContentLength = cleanText(content).replace(/\\s+/g, ' ').trim().length;
+        if (plainContentLength < 800) {
+            console.log(`Skipped short World News story (${plainContentLength}/800 chars): ${heading.substring(0, 70)}`);
+            continue;
+        }
         const imageUrl = getImageUrl(item);
         candidates.push({
             heading,
